@@ -597,9 +597,10 @@ bool Application::Win16ListSend(unsigned hwnd, unsigned message, unsigned wparam
 // lParams of the items are put in its order, compare(lParam1, lParam2,
 // lParamSort), Pascal, and the native control then sorts by that order
 // through the gate COMCTL32.__NEO98_Win16Compare.
-template <class Send>
+// The parameter is not called Send: GCC lets the member Send hide it here.
+template <class Sender>
 unsigned Application::Win16SortThrough(unsigned procedure, unsigned parameter, const unsigned *params, unsigned count,
-                                       Send send)
+                                       Sender send)
 {
     auto &machine = *win16.state;
     if (!procedure)
