@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-2.0-or-later
-"""Build neo98-cli and the self-contained tests for Renku OS x86_64, cross-compiled on Linux.
+"""Build neo98-cli, neo98-host and the self-contained tests for Renku OS x86_64, cross-compiled on Linux.
 
 Renku OS is a fork of Haiku. Source the Renku cross toolchain first; its env.sh
 sets CXX, HAIKU_CROSS_CFLAGS and HAIKU_CROSS_LDFLAGS and puts Haiku's `package`
@@ -9,6 +9,7 @@ tool on PATH:
     . /path/to/tc/env.sh
     python3 tools/renku_app.py                 # build/renku/neo98-cli
     python3 tools/renku_app.py test_fiber ...  # tools/<name>.cpp as well
+    python3 tools/renku_app.py --host          # build/renku/neo98-host, the BeAPI host
     python3 tools/renku_app.py --tests         # every test of TESTS and run-tests.sh
 
 The runtime is the `sources` list of tools/native_app.py, compiled as the Linux
@@ -129,16 +130,21 @@ def link(name, objects, libraries):
     return binary
 
 
-def build_cli():
+# The command-line runner, or with host the graphical one of Renku
+# (tools/neo98_renku.cpp: BeAPI window and menus, Media Kit sound).
+def build_cli(host=False):
     direct = os.environ.get('NEO98_RENKU_CPU') == 'direct'
     iconv = package('libiconv_devel')
     package('libiconv')
     flags = [*FLAGS, '-idirafter', str(iconv / 'develop/headers'), *(['-DNEO98_NO_UNICORN'] if direct else [])]
-    cli = compile_objects([(ROOT / 'tools/neo98_cli.cpp', 'neo98_cli')], flags)
+    main, name = ('neo98_renku', 'neo98-host') if host else ('neo98_cli', 'neo98-cli')
+    objects = compile_objects([(ROOT / f'tools/{main}.cpp', main)], flags)
     libraries = [str(DEPS / 'libiconv/lib/libiconv.so.2'), '-lnetwork', '-lbsd']
+    if host:
+        libraries += ['-lbe', '-lmedia', '-ltracker']
     if not direct:
         libraries.insert(0, str(package('unicorn') / 'lib/libunicorn.so.2'))
-    return link('neo98-cli', [*cli, *runtime_objects(direct)], libraries)
+    return link(name, [*objects, *runtime_objects(direct)], libraries)
 
 
 # The tests of tools/ that need no Windows files, with the sources of src/
@@ -200,6 +206,9 @@ echo "$passed passed; failed:${failed:- none}"
 
 def main():
     names = sys.argv[1:]
+    if names == ['--host']:
+        build_cli(host=True)
+        return 0
     if names == ['--tests']:
         names = list(TESTS)
         (OUT / 'work').mkdir(parents=True, exist_ok=True)
