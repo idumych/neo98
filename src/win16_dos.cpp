@@ -1111,7 +1111,7 @@ bool Application::Win16DosFat32(unsigned &result)
         }
         unsigned shift = 0;
         while ((1u << shift) < per_cluster) ++shift;
-        unsigned char block[0x3d] = {};
+        unsigned char block[2 + 0x3d] = {}; // the size word, then 3Dh bytes
         auto put = [&](unsigned at, unsigned value, unsigned size) {
             for (unsigned i = 0; i < size; ++i) block[2 + at + i] = (unsigned char)(value >> (8 * i));
         };
