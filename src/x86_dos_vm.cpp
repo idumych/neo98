@@ -865,7 +865,7 @@ bool Application::AttachProcessor()
 {
     if (HasProcessor()) return true;
     if (!dos_vm || !cpu) { Fail("x86 module in a process without a processor"); return false; }
-#if !defined(__APPLE__) && !defined(__linux__)
+#if !defined(__APPLE__) && !defined(__linux__) && !defined(__HAIKU__)
     // Unicorn aborts when its code-cache allocation fails, so refuse early.
     if (!neo98_jit_free_slots()) { Fail("No free translation cache slot for another x86 engine"); return false; }
 #endif

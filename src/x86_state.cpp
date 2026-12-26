@@ -9,7 +9,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#if defined(__APPLE__) || defined(__linux__)
+#if defined(__APPLE__) || defined(__linux__) || defined(__HAIKU__)
 #include <sys/mman.h>
 #endif
 #ifdef __linux__
@@ -163,7 +163,7 @@ bool GetPages(Source &source, unsigned char *bytes, unsigned long long count, bo
 }
 void *ReserveWindow(const char *name, unsigned long long bytes)
 {
-#if defined(__APPLE__) || defined(__linux__)
+#if defined(__APPLE__) || defined(__linux__) || defined(__HAIKU__)
     void *reserved = mmap(nullptr, bytes, PROT_NONE, MAP_PRIVATE | MAP_ANON | MAP_NORESERVE, -1, 0);
     if (reserved == MAP_FAILED)
         return nullptr;

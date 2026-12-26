@@ -2360,7 +2360,7 @@ Application::~Application()
 #if defined(__linux__) && defined(__x86_64__)
     if (system_vm_shared) LinuxSharedMemory::Free(system_vm_storage);
     else free(system_vm_storage);
-#elif defined(__APPLE__) || defined(__linux__)
+#elif defined(__APPLE__) || defined(__linux__) || defined(__HAIKU__)
     free(system_vm_storage);
 #else
     delete[] system_vm_storage;
@@ -3793,7 +3793,7 @@ bool Application::Start(const void *exe, unsigned length, const unsigned char *f
     Files::SetClock(&Application::FileClock);
     if (!ConfigureMemory())
         return false;
-#if !defined(__APPLE__) && !defined(__linux__)
+#if !defined(__APPLE__) && !defined(__linux__) && !defined(__HAIKU__)
     // Unicorn aborts when its code-cache allocation fails, so refuse early.
     if (!neo98_jit_free_slots())
     {

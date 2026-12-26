@@ -2,7 +2,7 @@
 #include "gdi.h"
 #include <new>
 #include <stdlib.h>
-#if defined(__APPLE__) || defined(__linux__)
+#if defined(__APPLE__) || defined(__linux__) || defined(__HAIKU__)
 #include <unistd.h>
 #endif
 #include "gdi_state.h"

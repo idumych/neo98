@@ -14,7 +14,7 @@
 #include <errno.h>
 #include <strings.h>
 #include <new>
-#if defined(__APPLE__) || defined(__linux__)
+#if defined(__APPLE__) || defined(__linux__) || defined(__HAIKU__)
 #include <time.h>
 #else
 extern "C" unsigned long long neo98_clock_us();
@@ -38,7 +38,7 @@ unsigned long long Application::HostNow()
 {
 #if defined(__APPLE__)
     return HostClock::Microseconds();
-#elif defined(__linux__)
+#elif defined(__linux__) || defined(__HAIKU__)
     timespec time = {};
     clock_gettime(CLOCK_MONOTONIC, &time);
     return (unsigned long long)time.tv_sec * 1000000 + time.tv_nsec / 1000;

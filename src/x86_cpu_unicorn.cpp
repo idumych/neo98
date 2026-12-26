@@ -2,7 +2,7 @@
 // The Unicorn engine behind X86::Cpu.
 #include "x86_cpu.h"
 #include "x86_address_space.h"
-#if defined(__APPLE__) || defined(__linux__)
+#if defined(__APPLE__) || defined(__linux__) || defined(__HAIKU__)
 #include <dlfcn.h>
 #include <stdio.h>
 #include <unistd.h>

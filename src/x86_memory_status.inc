@@ -9,6 +9,8 @@ bool PlatformMemoryPages(unsigned&physical,unsigned&free){
  mach_port_deallocate(mach_task_self(),host);if(!okay)return false;available=static_cast<unsigned long long>(statistics.free_count)*page;
 #elif defined(__linux__)
  struct sysinfo info{};if(sysinfo(&info))return false;total=static_cast<unsigned long long>(info.totalram)*info.mem_unit;available=static_cast<unsigned long long>(info.freeram)*info.mem_unit;
+#elif defined(__HAIKU__)
+ system_info info{};if(get_system_info(&info)!=B_OK)return false;total=info.max_pages*B_PAGE_SIZE;available=(info.max_pages-info.used_pages)*B_PAGE_SIZE;
 #endif
  if(available>total)available=total;total>>=12;available>>=12;if(!total||total>0xffffffffull)return false;
  physical=unsigned(total);free=unsigned(available);return true;
