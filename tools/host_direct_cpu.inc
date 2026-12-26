@@ -123,8 +123,10 @@ struct DirectArena
     {
         if (initialized)
             return true;
+#if !defined(__HAIKU__) // the Renku bridge needs no FSGSBASE
         if (!(getauxval(AT_HWCAP2) & HWCAP2_FSGSBASE))
             return false;
+#endif
         void *base = mmap(reinterpret_cast<void *>(DirectMinimum), AddressBytes - DirectMinimum, PROT_NONE,
                           MAP_ANONYMOUS | MAP_PRIVATE | MAP_NORESERVE | MAP_FIXED_NOREPLACE, -1, 0);
         if (base == MAP_FAILED)
@@ -176,6 +178,13 @@ struct DirectArena
             action.sa_sigaction = neo98_direct_signal;
             action.sa_flags = SA_SIGINFO | SA_ONSTACK | SA_RESTART;
             sigemptyset(&action.sa_mask);
+#if defined(__HAIKU__)
+            // So the tick sees a fault signal Renku has queued behind it
+            // (sigpending() shows blocked ones only), see host_direct_cpu_renku.inc.
+            if (signal == int(signal_number))
+                for (int fault : {SIGSEGV, SIGBUS, SIGILL, SIGFPE, SIGTRAP, SIGSYS})
+                    sigaddset(&action.sa_mask, fault);
+#endif
             if (sigaction(signal, &action, &previous[signal]))
                 return false;
             reservation.signals.push_back(signal);
@@ -235,13 +244,20 @@ struct DirectThreadState
     bool initialized = false;
     unsigned depth = 0;
     pid_t tid = 0;
+#if defined(__HAIKU__)
+    int32 timer = -1;
+#else
     timer_t timer = {};
+#endif
     unsigned char dispatch = SYSCALL_DISPATCH_FILTER_BLOCK;
     void *signal_stack = nullptr;
     DirectRunRecord *runs = nullptr;
     stack_t previous_stack = {};
     bool stack_installed = false, timer_created = false, dispatcher_on = false;
     volatile sig_atomic_t late_tick = 0; // DirectCpu::LateTick
+#if defined(__HAIKU__)
+    volatile sig_atomic_t deferred_tick = 0; // a tick for Run to take (host_direct_cpu_renku.inc)
+#endif
     ~DirectThreadState() { Cleanup(); }
     void Cleanup()
     {
@@ -253,7 +269,11 @@ struct DirectThreadState
         if (neo98_direct_dispatch_selector == &dispatch)
             neo98_direct_dispatch_selector = nullptr;
         if (timer_created)
+#if defined(__HAIKU__)
+            Renku::DeleteThreadTimer(timer);
+#else
             timer_delete(timer);
+#endif
         if (stack_installed)
             sigaltstack(&previous_stack, nullptr);
         if (signal_stack)
@@ -279,6 +299,12 @@ struct DirectThreadState
         if (sigaltstack(&stack, &previous_stack))
             return false;
         stack_installed = true;
+#if defined(__HAIKU__)
+        // Its signal has no value; the handler has the thread's storage.
+        timer = Renku::CreateThreadTimer(int(Arena().signal_number));
+        if (timer < 0)
+            return false;
+#else
         sigevent event = {};
         event.sigev_notify = SIGEV_THREAD_ID;
         event.sigev_signo = int(Arena().signal_number);
@@ -286,6 +312,7 @@ struct DirectThreadState
         event._sigev_un._tid = tid;
         if (timer_create(CLOCK_THREAD_CPUTIME_ID, &event, &timer))
             return false;
+#endif
         timer_created = true;
         // Native host syscall instructions are above the guest's 4 GiB.
         if (prctl(PR_SET_SYSCALL_USER_DISPATCH, PR_SYS_DISPATCH_ON, AddressBytes,
@@ -307,9 +334,13 @@ struct DirectThreadState
             --depth;
             return false;
         }
+#if defined(__HAIKU__)
+        if (Renku::SetThreadTimer(timer, 2000) != B_OK)
+#else
         itimerspec time = {};
         time.it_value.tv_nsec = time.it_interval.tv_nsec = 2000000;
         if (timer_settime(timer, 0, &time, nullptr))
+#endif
         {
             GuestTraps(false);
             neo98_direct_clock_trap = false;
@@ -322,8 +353,12 @@ struct DirectThreadState
     {
         if (--depth)
             return;
+#if defined(__HAIKU__)
+        Renku::SetThreadTimer(timer, 0);
+#else
         itimerspec time = {};
         timer_settime(timer, 0, &time, nullptr);
+#endif
         GuestTraps(false);
         neo98_direct_clock_trap = false;
     }
@@ -334,6 +369,9 @@ DirectThreadState &DirectThread()
     return value;
 }
 std::atomic<unsigned long long> direct_host_tsc_traps{0};
+#if defined(__HAIKU__)
+#include "host_direct_cpu_renku.inc"
+#else
 extern "C" int neo98_direct_handle_signal(int signal, siginfo_t *info, void *opaque, Neo98DirectFrame *live)
 {
     auto &context = *static_cast<ucontext_t *>(opaque);
@@ -447,6 +485,7 @@ extern "C" int neo98_direct_handle_signal(int signal, siginfo_t *info, void *opa
     }
     _exit(128 + signal);
 }
+#endif
 
 class DirectCpu final : public NativeCpu
 {
@@ -524,6 +563,17 @@ class DirectCpu final : public NativeCpu
     {
         return gate && page * uint64_t(Page) <= gate_end && (page + 1) * uint64_t(Page) > gate_begin;
     }
+    // Where the prepared gate page of an address lies in gate_backing.
+    // Renku: from the first gate page on, as a file of 4 GiB is that much
+    // memory reserved there.
+    uint64_t GateOffset(uint64_t address) const
+    {
+#if defined(__HAIKU__)
+        return address - (gate_begin & ~uint64_t(Page - 1));
+#else
+        return address;
+#endif
+    }
     bool PrepareGate(unsigned page)
     {
         if (gate_ready[page])
@@ -534,8 +584,10 @@ class DirectCpu final : public NativeCpu
             if (fd < 0)
                 return false;
             gate_backing = std::make_shared<DirectBacking>(fd);
+#if !defined(__HAIKU__)
             if (ftruncate(fd, AddressBytes))
                 return false;
+#endif
         }
         unsigned char out[Page];
         memcpy(out, bytes + page * uint64_t(Page), Page);
@@ -544,7 +596,7 @@ class DirectCpu final : public NativeCpu
         for (uint64_t address = start; address + 7 <= end; address += 8)
             if (bytes[address] == 0xf4 && Gate16(address) && address + 8 <= end)
             {
-                unsigned char jump[] = {0x66, 0xea, 0, 0, 0, 0, 0x33, 0};
+                unsigned char jump[] = {0x66, 0xea, 0, 0, 0, 0, DIRECT_HOST_CS, 0};
                 const unsigned target = unsigned(DirectBridgeAddress + Page + (address - gate_begin) / 16 * 16);
                 memcpy(jump + 2, &target, 4);
                 memcpy(out + address - uint64_t(page) * Page, jump, sizeof jump);
@@ -552,16 +604,24 @@ class DirectCpu final : public NativeCpu
             else if (bytes[address] == 0xf4 || (return_gates && !((address - gate_begin) & 15) &&
                                            (bytes[address] == 0xc2 || bytes[address] == 0xc3)))
             {
-                unsigned char bridge[] = {0x9a, 0, 0, 0, 0, 0x33, 0};
+                unsigned char bridge[] = {0x9a, 0, 0, 0, 0, DIRECT_HOST_CS, 0};
                 const unsigned target = DirectBridgeAddress;
                 memcpy(bridge + 1, &target, 4);
                 memcpy(out + address - uint64_t(page) * Page, bridge, sizeof bridge);
             }
+#if defined(__HAIKU__)
+        // As much file as the gates need (GateOffset).
+        struct stat status;
+        const uint64_t needed = GateOffset(uint64_t(page) * Page) + Page;
+        if (fstat(gate_backing->fd, &status) ||
+            (uint64_t(status.st_size) < needed && ftruncate(gate_backing->fd, needed)))
+            return false;
+#endif
         size_t written = 0;
         while (written < Page)
         {
             const auto n = pwrite(gate_backing->fd, out + written, Page - written,
-                                  uint64_t(page) * Page + written);
+                                  GateOffset(uint64_t(page) * Page) + written);
             if (n < 0 && errno == EINTR)
                 continue;
             if (n <= 0)
@@ -590,7 +650,7 @@ class DirectCpu final : public NativeCpu
             if (mmap(reinterpret_cast<void *>(uintptr_t(at)), stop - at, prot,
                      (overlay ? MAP_PRIVATE : MAP_SHARED) | MAP_FIXED,
                      overlay ? gate_backing->fd : map.backing->fd,
-                     overlay ? at : map.offset + at - map.address) == MAP_FAILED)
+                     overlay ? GateOffset(at) : map.offset + at - map.address) == MAP_FAILED)
                 return false;
             ++low_maps;
             Arena().cost.map_calls += Arena().counting;
@@ -637,7 +697,7 @@ class DirectCpu final : public NativeCpu
                 }
                 const DirectRun run{unsigned(at), unsigned(stop - at), prot, overlay,
                                     overlay ? nullptr : map->backing.get(),
-                                    overlay ? at : map->offset + at - map->address};
+                                    overlay ? GateOffset(at) : map->offset + at - map->address};
                 if (!layout.empty() && run.Follows(layout.back()))
                     layout.back().size += run.size;
                 else
@@ -1022,11 +1082,19 @@ class DirectCpu final : public NativeCpu
         if (!DirectThread().Initialize())
             return CpuError::Resource;
         host_ldt = &Arena().ldt;
+#if defined(__HAIKU__)
+        // A file of 4 GiB is that much memory reserved on Renku (ramfs), so
+        // each mapping has a file of its own (Map) and the host's view of
+        // the guest is a reservation the mappings are put into.
+        bytes = static_cast<unsigned char *>(
+            mmap(nullptr, AddressBytes, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0));
+#else
         fd = int(syscall(SYS_memfd_create, "neo98-direct", MFD_CLOEXEC));
         if (fd < 0 || ftruncate(fd, AddressBytes))
             return CpuError::NoMemory;
         bytes = static_cast<unsigned char *>(
             mmap(nullptr, AddressBytes, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0));
+#endif
         if (bytes == MAP_FAILED)
         {
             bytes = nullptr;
@@ -1039,9 +1107,11 @@ class DirectCpu final : public NativeCpu
             scratch = nullptr;
             return CpuError::NoMemory;
         }
+#if !defined(__HAIKU__)
         private_backing = std::make_shared<DirectBacking>(fcntl(fd, F_DUPFD_CLOEXEC, 0));
         if (private_backing->fd < 0)
             return CpuError::Resource;
+#endif
         state.regs[Reg::Cs] = 8;
         state.regs[Reg::Ss] = state.regs[Reg::Ds] = state.regs[Reg::Es] = 16;
         state.regs[Reg::Eflags] = 0x202;
@@ -1059,7 +1129,20 @@ class DirectCpu final : public NativeCpu
     {
         // Fresh pages of the private file read as zero, and Unmap gave back
         // what was there before (NativeCpu::ReleasePages).
+#if defined(__HAIKU__)
+        // shortcut: a file for every mapping. Its pages are freed with the
+        // last piece of it that is unmapped, but adjacent mappings are runs
+        // of their own at every change of the guest at the addresses.
+        const int file = RenkuNative::MemoryFile();
+        if (file < 0)
+            return CpuError::NoMemory;
+        auto backing = std::make_shared<DirectBacking>(file);
+        if (ftruncate(file, size))
+            return CpuError::NoMemory;
+        auto error = AddMapping(address, size, prot, std::move(backing), 0);
+#else
         auto error = AddMapping(address, size, prot, private_backing, address);
+#endif
         if (!error && zero_on_map)
             memset(bytes + address, 0, size);
         return error;
@@ -1101,6 +1184,12 @@ class DirectCpu final : public NativeCpu
             return CpuError::Map;
         ForgetMapping(address, size);
         RemoveMappings(address, size);
+#if defined(__HAIKU__)
+        // The host's view lets go of the files too, or their pages stay.
+        if (mmap(bytes + address, size, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED | MAP_NORESERVE, -1, 0) ==
+            MAP_FAILED)
+            return CpuError::Map;
+#endif
         ReleasePages(address, size);
         return CpuError::Ok;
     }
@@ -1284,6 +1373,9 @@ class DirectCpu final : public NativeCpu
             ~RestoreFrame() { cpu.frame = previous; }
         } restore{*this, local.previous};
         requested = false;
+#if defined(__HAIKU__)
+        thread.deferred_tick = 0;
+#endif
         state.regs[Reg::Eip] = begin;
         unsigned count = 0;
         bool service_gate = InGate(InstructionAddress());
@@ -1294,6 +1386,21 @@ class DirectCpu final : public NativeCpu
         const bool step = instructions || budget || checked_until || !instruction_traces.empty();
         while (!local.stopped && !requested)
         {
+#if defined(__HAIKU__)
+            if (thread.deferred_tick)
+            {
+                thread.deferred_tick = 0;
+                if (time_slice)
+                {
+                    thread.late_tick = 0;
+                    time_slice(*this, InstructionAddress(), time_context);
+                    if (local.stopped || requested)
+                        break;
+                }
+                else
+                    thread.late_tick = 1;
+            }
+#endif
             unsigned ip = InstructionAddress();
             if ((until && ip == until) || (instructions && count >= instructions))
                 return CpuError::Ok;
