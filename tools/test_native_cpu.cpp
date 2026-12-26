@@ -18,6 +18,9 @@
 #include <sys/wait.h>
 #include <thread>
 #include <unistd.h>
+#if defined(__HAIKU__)
+#include <image.h>
+#endif
 using namespace X86;
 constexpr unsigned Code = 0x10000, Data = 0x20000, Stack = 0x30000, Gates = 0x50000, Gdt = 0x60000;
 static void okay(unsigned error)
@@ -59,6 +62,9 @@ static void TimeSlice(Cpu &cpu, unsigned, void *context)
 // reaches nothing of the thread's own storage then.
 static void TickWithoutStorage()
 {
+#if defined(__HAIKU__)
+    return; // Renku's kernel enters every handler with the thread's TLS.
+#endif
     volatile sig_atomic_t late = 0;
     siginfo_t info = {};
     info.si_signo = SIGRTMIN + 6; info.si_code = SI_TIMER; info.si_value.sival_ptr = const_cast<sig_atomic_t *>(&late);
@@ -342,7 +348,13 @@ int main(int argc, char **argv)
                 // A host tool launched inside a guest API must run with its
                 // own normal TSC policy, as Ghostscript does for PDF jobs.
                 extern char **environ;
+#if defined(__HAIKU__)
+                image_info self = {}; int32 cookie = 0;
+                while (get_next_image_info(B_CURRENT_TEAM, &cookie, &self) == B_OK && self.type != B_APP_IMAGE) {}
+                char *executable = self.name, option[] = "--host-clock";
+#else
                 char executable[] = "/proc/self/exe", option[] = "--host-clock";
+#endif
                 char *host_args[] = {executable, option, nullptr};
                 std::thread([] {
                     int policy = 0;
