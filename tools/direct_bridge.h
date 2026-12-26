@@ -20,6 +20,17 @@
 #define DIRECT_GUEST_FP 768
 #define DIRECT_EVENT 1280
 #define DIRECT_HOST_FLAGS 1344
+// The host's 64-bit code segment and the flat 32-bit code and data segments
+// of its GDT.
+#if defined(__HAIKU__)
+#define DIRECT_HOST_CS 0x2b
+#define DIRECT_FLAT_CS 0x1b
+#define DIRECT_FLAT_DS 0x23
+#else
+#define DIRECT_HOST_CS 0x33
+#define DIRECT_FLAT_CS 0x23
+#define DIRECT_FLAT_DS 0x2b
+#endif
 #ifndef __ASSEMBLER__
 #include <cstddef>
 #include <cstdint>
@@ -46,8 +57,10 @@ static_assert(offsetof(Neo98DirectFrame, host_fp) == DIRECT_HOST_FP);
 static_assert(offsetof(Neo98DirectFrame, guest_fp) == DIRECT_GUEST_FP);
 static_assert(offsetof(Neo98DirectFrame, event) == DIRECT_EVENT);
 static_assert(offsetof(Neo98DirectFrame, host_flags) == DIRECT_HOST_FLAGS);
+#if !defined(__HAIKU__)
 static_assert(offsetof(ucontext_t, uc_mcontext) + offsetof(mcontext_t, gregs) + REG_CSGSFS * sizeof(greg_t) ==
               184);
+#endif
 extern "C" void neo98_direct_enter(Neo98DirectFrame *);
 extern "C" const unsigned char neo98_direct_enter_end[];
 extern "C" void neo98_direct_finish();

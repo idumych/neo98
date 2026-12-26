@@ -5,9 +5,11 @@
 #include "../src/linux_shared_memory.h"
 #include "direct_bridge.h"
 #include "../src/render_profile.h"
-#if !defined(__linux__) || !defined(__x86_64__)
-#error The native CPU requires Linux x86_64
+#if !(defined(__linux__) || defined(__HAIKU__)) || !defined(__x86_64__)
+#error The native CPU requires Linux or Renku OS on x86_64
 #endif
+// Renku OS: tools/renku_linux/ stands in for the Linux headers below
+// (tools/renku_native.h), and only the direct mode is there.
 #include <asm/ldt.h>
 #include <algorithm>
 #include <atomic>
@@ -77,6 +79,9 @@ extern "C" int clock_gettime(clockid_t clock, timespec *out) noexcept
     return next ? next(clock, out) : int(syscall(SYS_clock_gettime, clock, out));
 }
 
+// Renku OS: posix_spawn starts a new team and a new thread starts without
+// the traps and the dispatch, so there is nothing to undo there.
+#if !defined(__HAIKU__)
 namespace
 {
 // Host programs must not inherit the guest thread's TSC policy. glibc's
@@ -149,6 +154,8 @@ extern "C" FILE *popen(const char *command, const char *mode)
     NativeHostSpawn native;
     return next ? next(command, mode) : nullptr;
 }
+
+#endif
 
 namespace X86
 {
@@ -754,11 +761,11 @@ class NativeCpu : public Cpu
     }
     unsigned Selector(unsigned value, bool code)
     {
-        if (!value) return code ? 0x23 : 0;
+        if (!value) return code ? DIRECT_FLAT_CS : 0;
         const auto &table = (value & 4) ? state.ldtr : state.gdtr;
         const unsigned index = value >> 3;
         unsigned long long desc = 0;
-        if (!table.base && !(value & 4)) return code ? 0x23 : 0x2b;
+        if (!table.base && !(value & 4)) return code ? DIRECT_FLAT_CS : DIRECT_FLAT_DS;
         if (index * 8 + 7 > table.limit || Read(table.base + index * 8, &desc, 8)) return ~0u;
         // Reserve the upper half of the Linux LDT for guest GDT descriptors.
         const unsigned slot = index + ((value & 4) ? 0 : 4096);
@@ -843,7 +850,7 @@ class NativeCpu : public Cpu
         r.fs_base = segment_base(r.fs); r.gs_base = segment_base(r.gs);
         if (r.cs == ~0u || r.ss == ~0u || r.ds == ~0u || r.es == ~0u || r.fs == ~0u || r.gs == ~0u)
             return CpuError::Exception;
-        if (!r.ss) r.ss = 0x2b;
+        if (!r.ss) r.ss = DIRECT_FLAT_DS;
         return CpuError::Ok;
     }
     unsigned PushRegisters()
@@ -885,10 +892,14 @@ class NativeCpu : public Cpu
             ptrace(PTRACE_GETREGS, child, nullptr, &r)) return false;
         const auto base = reinterpret_cast<uintptr_t>(signal_stack);
         if (r.rdx < base || r.rdx - base > SignalBytes - sizeof(ucontext_t)) return false;
+#if defined(__HAIKU__)
+        return false; // the ptrace mode only
+#else
         auto *context = reinterpret_cast<const ucontext_t *>(r.rdx);
         trap = context->uc_mcontext.gregs[REG_TRAPNO];
         error = context->uc_mcontext.gregs[REG_ERR];
         return true;
+#endif
     }
     // Segment values in Win98's GDT differ from Linux's selectors. These
     // instructions need service even though arithmetic and memory code run
@@ -1637,6 +1648,9 @@ unsigned MakeNative(Cpu *&out)
 #endif
 #endif
     if (direct) return MakeDirect(out);
+#if defined(__HAIKU__)
+    return CpuError::Arch; // no ptrace
+#endif
     if (getenv("NEO98_TRACE_CPU")) fprintf(stderr, "CPU native mode=ptrace\n");
     auto *cpu = new (std::nothrow) NativeCpu;
     if (!cpu) return CpuError::NoMemory;

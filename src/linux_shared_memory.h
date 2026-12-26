@@ -2,11 +2,16 @@
 // Back host service pages with a file so native guest processes map the
 // same physical bytes, including allocations made after their fork.
 #pragma once
-#if defined(__linux__) && defined(__x86_64__)
+#if (defined(__linux__) || defined(__HAIKU__)) && defined(__x86_64__)
 #include <cstdint>
+#if defined(__HAIKU__)
+// Renku OS: memfd_create is a file of the ramfs behind shm_open there.
+#include "../tools/renku_native.h"
+#else
 #include <linux/memfd.h>
-#include <sys/mman.h>
 #include <sys/syscall.h>
+#endif
+#include <sys/mman.h>
 #include <unistd.h>
 #include <vector>
 namespace LinuxSharedMemory
