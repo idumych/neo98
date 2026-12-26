@@ -2357,7 +2357,7 @@ Application::~Application()
     // among it must not keep its bits in this process.
     Gdi::DetachDibLeases(this);
     delete cpu;
-#if defined(__linux__) && defined(__x86_64__)
+#if (defined(__linux__) || defined(__HAIKU__)) && defined(__x86_64__)
     if (system_vm_shared) LinuxSharedMemory::Free(system_vm_storage);
     else free(system_vm_storage);
 #elif defined(__APPLE__) || defined(__linux__) || defined(__HAIKU__)

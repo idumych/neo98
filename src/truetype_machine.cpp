@@ -17,7 +17,7 @@ constexpr U ImageBase = 0xbff20000;
 // Thread block and GDT fill one 16 KiB page of the host: under FEXCore a
 // host page with an unmapped guest page in it is closed, and every access to
 // fs:[0] would go through the fault handler.
-#if defined(__linux__) && defined(__x86_64__)
+#if (defined(__linux__) || defined(__HAIKU__)) && defined(__x86_64__)
 // Linux reserves the pages below mmap_min_addr. These are private driver
 // addresses; neither the GDI32 image nor a font refers to their old location.
 constexpr U Tib = 0x30000, Gdt = 0x31000;
