@@ -1,0 +1,77 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// The sound of the Renku OS host: a BSoundPlayer of the Media Kit pulls frames
+// out of the mixer of src/sound.h, as tools/host_audio.h does through SDL on
+// Linux. BSoundPlayer, not SDL, because SDL's Haiku driver starts a
+// BApplication of its own, and this host already is one. The player runs at
+// the mixer's one output format (44.100 frames a second, 16-bit stereo); a
+// lock of its own keeps Render out of the mixer while a guest thread changes
+// a source, as SDL_LockAudioDevice does on Linux.
+// shortcut: no microphone yet (Sound::Input stays unset; Windows sees none).
+#pragma once
+#include "../src/sound.h"
+#include <Locker.h>
+#include <SoundPlayer.h>
+#include <cstdio>
+#include <memory>
+
+namespace HostAudio
+{
+class Device
+{
+  public:
+    void Install()
+    {
+        Sound::Output output;
+        output.owner = this;
+        output.Start = [](void *owner) { return ((Device *)owner)->Start(); };
+        output.Stop = [](void *owner) { ((Device *)owner)->Stop(); };
+        output.Lock = [](void *owner) { ((Device *)owner)->lock.Lock(); };
+        output.Unlock = [](void *owner) { ((Device *)owner)->lock.Unlock(); };
+        output.block = BlockFrames;
+        Sound::SetOutput(output);
+    }
+    ~Device() { Stop(); }
+
+  private:
+    // As on Linux: 1024 frames, 23 milliseconds, the step of a DirectSound
+    // play cursor (src/x86_dsound_vxd.cpp).
+    static constexpr unsigned BlockFrames = 1024;
+    std::unique_ptr<BSoundPlayer> player;
+    BLocker lock{"neo98 sound"};
+    bool refused = false;
+
+    bool Start()
+    {
+        if (player) return true;
+        if (refused) return false;
+        media_raw_audio_format format = media_raw_audio_format::wildcard;
+        format.frame_rate = Sound::OutputRate;
+        format.channel_count = Sound::OutputChannels;
+        format.format = media_raw_audio_format::B_AUDIO_SHORT;
+        format.byte_order = B_MEDIA_HOST_ENDIAN;
+        format.buffer_size = BlockFrames * 2 * Sound::OutputChannels;
+        player = std::make_unique<BSoundPlayer>(&format, "Neo98", [](void *self, void *buffer, size_t bytes,
+                                                                     const media_raw_audio_format &) {
+            auto &device = *(Device *)self;
+            device.lock.Lock();
+            Sound::Shared().Render((short *)buffer, unsigned(bytes / (2 * Sound::OutputChannels)));
+            device.lock.Unlock();
+        }, nullptr, this);
+        if (player->InitCheck() != B_OK || player->Start() != B_OK)
+        {
+            fprintf(stderr, "Neo98: no sound output (the media server answered %s)\n", strerror(player->InitCheck()));
+            player.reset();
+            refused = true;
+            return false;
+        }
+        player->SetHasData(true);
+        return true;
+    }
+    void Stop()
+    {
+        if (!player) return;
+        player->Stop();
+        player.reset();
+    }
+};
+} // namespace HostAudio
