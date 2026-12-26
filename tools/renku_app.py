@@ -117,15 +117,20 @@ def runtime_objects(direct=False):
     objects += compile_objects([(ROOT / 'src/registry.cpp', 'registry')], [*flags, '-DNEO98_NO_REGISTRY_IMAGE'])
     if direct:
         # The direct engine of the cpu track, as fex_objects links it on Linux x64.
+        # Its Linux headers come from tools/renku_linux (tools/renku_native.h).
         objects += compile_objects([(ROOT / 'tools/host_native_cpu.cpp', 'host_native_cpu'),
-                                    (ROOT / 'tools/direct_bridge.S', 'direct_bridge.S')], flags)
+                                    (ROOT / 'tools/direct_bridge_renku.S', 'direct_bridge_renku.S')],
+                                   [*flags, '-I', str(ROOT / 'tools/renku_linux')])
     return objects
 
 
 def link(name, objects, libraries):
     cxx, _, cross_link = toolchain()
     binary = OUT / name
-    subprocess.run([cxx, *map(str, objects), *cross_link, *libraries, '-o', str(binary)], cwd=ROOT, check=True)
+    # The 64 KiB aligned JIT pool (src/jit_memory.cpp) would give .bss a LOAD
+    # segment with no file bytes of its own, which Renku's loader cannot map.
+    subprocess.run([cxx, *map(str, objects), *cross_link, '-Wl,-z,max-page-size=0x10000', *libraries,
+                    '-o', str(binary)], cwd=ROOT, check=True)
     print(f'Renku: {binary}')
     return binary
 
