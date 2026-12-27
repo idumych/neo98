@@ -111,7 +111,9 @@ class Failures
             fflush(stdout);
             if (action && !strcmp(action, "settings")) session.app->RequestDosSettings(failure.first.c_str());
             else if (action && !strcmp(action, "retry")) again.push_back(failure);
-            else if (!action)
+            // Without a screen (SDL_VIDEODRIVER=dummy, the tests) no alert
+            // takes the focus from the machine, as the Linux host has no GTK window then.
+            else if (!action && !(getenv("SDL_VIDEODRIVER") && !strcmp(getenv("SDL_VIDEODRIVER"), "dummy")))
                 std::thread([this, failure] {
                     auto *alert = new BAlert("DOS program", failure.second.c_str(), "Close", "Settings…", "Restart",
                                              B_WIDTH_AS_USUAL, B_STOP_ALERT);
