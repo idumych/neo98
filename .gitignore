@@ -12,3 +12,6 @@ __pycache__/
 /src/.application
 /third_party
 .DS_Store
+/.vos-sdk/
+/dist/
+/neo98_*.deb

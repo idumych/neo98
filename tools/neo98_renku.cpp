@@ -27,6 +27,9 @@
 #include "host_game_machine_renku.h"
 #include "host_script_renku.h"
 #include "host_dos_mode_renku.h"
+#if defined(NEO98_VOS)
+#include "host_file_types_vos.h"
+#endif
 #include <AboutWindow.h>
 #include <Application.h>
 #include <Bitmap.h>
@@ -122,6 +125,9 @@ std::string MachinePath()
 }
 std::string Executable()
 {
+#if defined(NEO98_VOS)
+    return HostSettings::Executable(); // /proc/self/exe, as on Linux
+#endif
     image_info info;
     int32 cookie = 0;
     while (get_next_image_info(B_CURRENT_TEAM, &cookie, &info) == B_OK)
@@ -1271,6 +1277,9 @@ class Neo98App final : public BApplication
     explicit Neo98App(Arguments &arguments) : BApplication(AppSignature), arguments(arguments) {}
     void ReadyToRun() override
     {
+#if defined(NEO98_VOS)
+        HostFileTypesVos::Install(AppSignature); // Renku's package does it (neo98-file-types)
+#endif
         // No Windows 98 yet: the setup assistant, and a new start with what it chose.
         if (RenkuSetup::Needed(arguments.argc, arguments.argv))
         {
@@ -1294,7 +1303,11 @@ class Neo98App final : public BApplication
     {
         auto *about = new BAboutWindow("Neo98", AppSignature);
         // As the Linux host's (tools/host_gtk_linux.h), with the licences.
+#if defined(NEO98_VOS)
+        about->AddDescription("Windows 98 programs on your VitruvianOS desktop.");
+#else
         about->AddDescription("Windows 98 programs on your Renku OS desktop.");
+#endif
 #if defined(NEO98_NO_UNICORN)
         // The direct engine runs the guest's code on the processor itself.
         about->AddText("Neo98 is free software under the GNU General Public License, version 2 or later.");
@@ -1323,8 +1336,14 @@ class Neo98App final : public BApplication
 };
 }
 
-#if defined(NEO98_NO_UNICORN)
+#if defined(NEO98_NO_UNICORN) && defined(__HAIKU__)
 extern "C" bool neo98_direct_reserve(); // tools/host_direct_cpu_renku.inc
+#endif
+#if defined(NEO98_VOS)
+// V\OS runs the runtime's Linux code, whose saved states ask the allocator of
+// tools/host_state_alloc_linux.cpp for block sizes. This host keeps no saved
+// states, as on Renku, so it doesn't replace malloc for them.
+extern "C" size_t neo98_state_allocation_bytes(const void *) { return 0; }
 #endif
 
 int main(int argc, char **argv)
@@ -1344,9 +1363,9 @@ int main(int argc, char **argv)
     for (int i = 1; i < argc; ++i) named |= !strcmp(argv[i], "--drive-c") || !strcmp(argv[i], "--system-tree");
     if (const std::string path = MachinePath(); !named && !path.empty()) setenv("NEO98_WIN98_ROOT", path.c_str(), 1);
     Arguments arguments{argc, argv, options};
-#if defined(NEO98_NO_UNICORN)
+#if defined(NEO98_NO_UNICORN) && defined(__HAIKU__)
     // The direct engine's 4 GiB of guest addresses, before the Interface Kit
-    // puts its shared memory there.
+    // puts its shared memory there. (On V\OS, Linux maps it high.)
     if (!neo98_direct_reserve()) fprintf(stderr, "The guest's address range could not be reserved.\n");
 #endif
     {

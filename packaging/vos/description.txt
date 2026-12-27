@@ -1,0 +1,3 @@
+Neo98 runs the programs and games of Windows 98 on your VitruvianOS desktop, each in a window of its own or on the whole Windows desktop in one window. VitruvianOS is a BeOS-like OS based on Linux; Neo98 uses its native windows, menus, Deskbar, clipboard and sound. It brings its own implementation of the core of Windows and runs the programs' x86 code directly on the processor, without a virtual PC.
+
+You need your own Windows 98 SE: an installation that Neo98 set up, or a Windows 98 SE CD image to install from. The package contains no Windows files.

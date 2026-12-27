@@ -67,9 +67,13 @@ inline std::string Script()
     if (const char *path = getenv("NEO98_SETUP_SCRIPT"); path && *path) return path;
     // This program's file (HostSettings::Executable reads /proc, which Renku OS has not).
     std::filesystem::path exe;
+#if defined(NEO98_VOS)
+    exe = HostSettings::Executable(); // V\OS has /proc
+#else
     image_info image;
     for (int32 cookie = 0; get_next_image_info(B_CURRENT_TEAM, &cookie, &image) == B_OK;)
         if (image.type == B_APP_IMAGE) { exe = std::filesystem::absolute(image.name); break; }
+#endif
     // The package's apps/Neo98/Neo98 with the scripts in data/neo98, a bin/ program, then a build tree.
     for (const char *relative : {"../../data/neo98/setup/tools/linux_setup.py", "../data/neo98/setup/tools/linux_setup.py"})
         if (const auto packaged = exe.parent_path() / relative; std::filesystem::is_regular_file(packaged))
@@ -180,12 +184,21 @@ class Window final : public BWindow
         const std::string python = Program("python3");
         if (python.empty())
         {
+#if defined(NEO98_VOS)
+            Append(std::filesystem::is_directory(from)
+                       ? "Importing a Windows folder of a PC needs Python 3. Install it in Terminal with "
+                         "\"sudo apt install python3\" and click Start again.\n"
+                       : "Installing Windows 98 from an ISO needs Python 3, QEMU, mtools, cabextract and tesseract. "
+                         "Install them in Terminal with \"sudo apt install python3 qemu-system-x86 mtools cabextract "
+                         "tesseract-ocr\" and click Start again.\n");
+#else
             Append(std::filesystem::is_directory(from)
                        ? "Importing a Windows folder of a PC needs Python 3. Install it in Terminal with "
                          "\"pkgman install python3.14\" and click Start again.\n"
                        : "Installing Windows 98 from an ISO needs Python 3, QEMU, mtools, cabextract and tesseract. "
                          "Install them in Terminal with \"pkgman install python3.14 qemu mtools cabextract tesseract "
                          "tesseract_data_eng\" and click Start again.\n");
+#endif
             return;
         }
         Run(from, to, python);

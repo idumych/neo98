@@ -13,7 +13,7 @@
 // No machine runs for any of these.
 #pragma once
 #include "host_game_machine.h"
-#ifndef __HAIKU__ // shortcut: Renku builds no saved states (tools/renku_app.py), so no state commands
+#if !defined(__HAIKU__) && !defined(NEO98_VOS) // shortcut: Renku builds no saved states (tools/renku_app.py), so no state commands
 #include "host_machine_state.h"
 #include "host_savestate.h"
 #endif
@@ -164,7 +164,7 @@ inline int GameMachineCommand(int argc, char **argv)
            result.folder.c_str());
     return 0;
 }
-#ifndef __HAIKU__
+#if !defined(__HAIKU__) && !defined(NEO98_VOS)
 inline void PrintState(const HostSaveState::Entry &state)
 {
     printf("NEO98 GAME MACHINE STATE id=%s kind=%s game=%s parent=%s depth=%u current=%d usable=%d damaged=%d time=%lld layers=%s machine=%llu name=\"%s\" reason=\"%s\"\n",

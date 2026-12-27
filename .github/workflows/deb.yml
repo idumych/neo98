@@ -1,0 +1,81 @@
+name: deb
+
+# The VitruvianOS .deb, amd64 only (Neo98's direct engine runs x86 code on an
+# x86-64 processor; docs/VOS.md), built in a Debian trixie container (VitruvianOS
+# 0.7's userland, glibc 2.41) against the link-time SDK tools/vos-sdk/make-sdk.sh
+# unpacks from V\OS's own debs. From the beos-app-platforms template, with one job
+# and packaging/vos/build-deb.sh. Run it before a release and test that artifact;
+# on a v* tag it attaches the .deb to the release only if none is attached yet.
+on:
+  workflow_dispatch:
+  push:
+    tags: ['v*']
+    # A workflow can be dispatched only once it is on the default branch, so
+    # branches that add it run it by pushing.
+    branches: ['ci-*', 'vos/*']
+
+permissions:
+  contents: write
+
+jobs:
+  deb:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+    runs-on: ${{ matrix.runner }}
+    container: debian:trixie
+    timeout-minutes: 90
+    steps:
+      - name: Install build dependencies
+        run: |
+          apt-get update
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+            ca-certificates git curl file attr python3 dpkg-dev gh build-essential pkg-config
+
+      - uses: actions/checkout@v4
+
+      - name: App settings
+        id: app
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          . ./haiku-app.env
+          echo "cmd=$APP_CMD" >> "$GITHUB_OUTPUT"
+          if [ -n "$DEB_APT_EXTRA" ]; then DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends $DEB_APT_EXTRA; fi
+
+      - uses: actions/cache@v4
+        with:
+          # The pinned DOS core (tools/build_dosbox_pure.py) and the other sources it imports
+          path: third_party
+          key: vos-trixie-deps-${{ hashFiles('sdk/dependencies.json', 'tools/build_dosbox_pure.py', 'tools/dosbox_pure_*.h') }}
+
+      - name: V\OS SDK
+        run: sh tools/vos-sdk/make-sdk.sh /opt/vos-sdk
+
+      - name: Build .deb
+        run: |
+          . /opt/vos-sdk/sdk/env.sh
+          sh packaging/vos/build-deb.sh
+          ls -l ${{ steps.app.outputs.cmd }}_*_${{ matrix.arch }}.deb
+          dpkg-deb -I ${{ steps.app.outputs.cmd }}_*_${{ matrix.arch }}.deb
+          file build/vos/deb/*/system/apps/*
+          echo "glibc needed: $(objdump -T build/vos/deb/*/system/apps/* build/vos/deb/*/usr/lib/neo98/*.so | grep -oE 'GLIBC_[0-9.]+' | sort -Vu | tail -1)"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: deb-${{ matrix.arch }}
+          path: ${{ steps.app.outputs.cmd }}_*_${{ matrix.arch }}.deb
+
+      - name: Attach to release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          DEB=$(ls ${{ steps.app.outputs.cmd }}_*_${{ matrix.arch }}.deb)
+          if gh release view "${GITHUB_REF_NAME}" -R "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name' | grep -qx "$DEB"; then
+            echo "Release already has $DEB; leaving it."
+          else
+            gh release upload "${GITHUB_REF_NAME}" "$DEB" -R "$GITHUB_REPOSITORY"
+          fi

@@ -6,7 +6,7 @@
 // holds it, goes straight into the window's GuestView through
 // VK_RENKU_surface, as neo98_linux.cpp shows it in its X11 window; anything
 // else (no surface, seamless mode, the DOS console, NEO98_VULKAN_PRESENT=copy)
-// reads it back into the CPU picture.
+// reads it back into the CPU picture. V\OS (NEO98_VOS) always reads it back.
 #pragma once
 #include "../src/user.h"
 #include "../src/x86_app.h"
@@ -29,7 +29,12 @@ class Presenter
         auto *gpu = HostGpu::Install();
         X86::Application::SetGpuBackend(gpu);
         if (!gpu || (getenv("NEO98_VULKAN_PRESENT") && !strcmp(getenv("NEO98_VULKAN_PRESENT"), "copy"))) return;
+#if defined(NEO98_VOS)
+        // V\OS has no Vulkan surface for a BView: the picture is read back.
+        (void)view;
+#else
         attached = HostVulkan::AttachView(view);
+#endif
         if (!attached) return;
         fprintf(stderr, "NEO98 Vulkan presents into the window\n");
         User::SetHostScanoutProvider(&enabled, [](void *context, const unsigned char *bits, bool read) {

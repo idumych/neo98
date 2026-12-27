@@ -1,0 +1,6 @@
+neo98 (0.2.37.1-1) unstable; urgency=medium
+
+  * First VitruvianOS release: Neo98 0.2.37 with the native BeAPI window of
+    the Renku OS port, over the Linux kernel's direct engine. amd64 only.
+
+ -- Ian Dumych <idumych@gmail.com>  Sun, 27 Dec 2026 14:24:11 -0800

@@ -3,7 +3,7 @@
 #pragma once
 #include "linux_session.h"
 #include "../src/usb_keys.h"
-#ifdef __HAIKU__ // Renku: HostMenu of tools/host_menu_renku.h, no saved states
+#if defined(__HAIKU__) || defined(NEO98_VOS) // Renku: HostMenu of tools/host_menu_renku.h, no saved states
 #include "host_menu.h"
 #include "guest_screen_scale.h"
 #else
@@ -193,7 +193,7 @@ class Script
     // When a step last handed the guest a key, a click or a move; the hang
     // observation of the host counts from it (tools/host_hang.h).
     std::chrono::steady_clock::time_point last_input = start;
-#ifdef __HAIKU__
+#if defined(__HAIKU__) || defined(NEO98_VOS)
     void Pump(Session &session, void *window = nullptr) // Renku: tools/host_script_renku.h
 #else
     void Pump(Session &session, SDL_Window *window = nullptr)
@@ -203,7 +203,7 @@ class Script
         const unsigned language = HostKeymap::Language();
         const auto now = std::chrono::steady_clock::now();
         if (app.SystemRunnable()) busy_at = now;
-#ifdef __HAIKU__ // no saved states on Renku
+#if defined(__HAIKU__) || defined(NEO98_VOS) // no saved states on Renku
         const double real = std::chrono::duration<double>(now - start).count();
 #else
         const double real = std::chrono::duration<double>(now - start).count() - HostSaveState::SaveSeconds();
@@ -290,7 +290,7 @@ class Script
             }
             else if (step.action == "mask" && mask_shot) mask_shot(step.value);
             else if (step.action == "hostshot" && host_shot) host_shot(step.value);
-#ifndef __HAIKU__ // an SDL event
+#if !defined(__HAIKU__) && !defined(NEO98_VOS) // an SDL event
             else if (step.action == "sdlkey")
             {
                 // sdlkey=USAGE,1 and sdlkey=USAGE,0: a key of the keyboard
@@ -311,7 +311,7 @@ class Script
                 focus_input(step.x != 0);
                 Say("NEO98 HOST input focus=%d\n", step.x ? 1 : 0);
             }
-#ifndef __HAIKU__ // the GTK window and clipboard
+#if !defined(__HAIKU__) && !defined(NEO98_VOS) // the GTK window and clipboard
             else if (step.action == "resize" && window)
             {
                 int width = 0, height = 0;
@@ -337,7 +337,7 @@ class Script
             }
 #endif
             else if (step.action == "menu" && step.value == "describe" && describe_menu) describe_menu();
-#ifndef __HAIKU__ // the keys of the SDL host
+#if !defined(__HAIKU__) && !defined(NEO98_VOS) // the keys of the SDL host
             else if (step.action == "menu" && step.value.compare(0, 9, "shortcut=") == 0)
             {
                 // menu=shortcut=ctrl+shift+p: the keys of the host as a hand
