@@ -85,6 +85,8 @@ def build_host():
     beapi, beapi_libs = vos_flags()
     vulkan = os.environ.get('NEO98_WITH_VULKAN', '1') == '1'
     flags = [*FLAGS, '-DNEO98_WITH_DOSBOX', *(['-DNEO98_WITH_VULKAN'] if vulkan else [])]
+    if os.environ.get('NEO98_VERSION'):  # packaging/vos/build-deb.sh: the version About shows
+        beapi.append(f'-DNEO98_VERSION="{os.environ["NEO98_VERSION"]}"')
     core = renku_app.dos_core()
     objects = renku_app.compile_objects([(ROOT / 'tools/neo98_renku.cpp', 'neo98_vos')], [*flags, *beapi])
     objects += renku_app.compile_objects([(ROOT / 'tools/host_dos_vm.cpp', 'host_dos_vm')],

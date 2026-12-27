@@ -1302,7 +1302,13 @@ class Neo98App final : public BApplication
     void AboutRequested() override
     {
         auto *about = new BAboutWindow("Neo98", AppSignature);
+#if defined(NEO98_VERSION)
+        // The package's version, which may have a fourth number (this fork's
+        // releases) that the resource's app_version can't hold.
+        about->SetVersion(NEO98_VERSION);
+#endif
         // As the Linux host's (tools/host_gtk_linux.h), with the licences.
+        about->AddCopyright(2025, "Andreas Horvath and the Neo98 contributors");
 #if defined(NEO98_VOS)
         about->AddDescription("Windows 98 programs on your VitruvianOS desktop.");
 #else

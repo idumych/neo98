@@ -68,6 +68,16 @@ jobs:
           name: deb-${{ matrix.arch }}
           path: ${{ steps.app.outputs.cmd }}_*_${{ matrix.arch }}.deb
 
+      - uses: actions/upload-artifact@v4
+        with:
+          # The unstripped host of the same build, for addr2line on a crash's
+          # offsets (the .deb's binary is stripped). Not part of a release.
+          name: debug-${{ matrix.arch }}
+          path: |
+            build/vos/neo98-host
+            build/vos/libdosbox-pure.so
+          retention-days: 14
+
       - name: Attach to release
         if: startsWith(github.ref, 'refs/tags/v')
         env:

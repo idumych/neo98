@@ -38,7 +38,7 @@ for tool in rc xres resattr dpkg-deb tar python3 strip; do
 done
 
 # 1. The host and its DOS core, with the direct engine
-[ "${NO_BUILD:-}" = 1 ] || python3 tools/vos_app.py
+[ "${NO_BUILD:-}" = 1 ] || NEO98_VERSION="$VERSION" python3 tools/vos_app.py
 if grep -q uc_open "$B/neo98-host"; then echo "build-deb: neo98-host links Unicorn" >&2; exit 1; fi
 
 # 2. Package tree. Stripped before xres, which appends the resources after the ELF data.
