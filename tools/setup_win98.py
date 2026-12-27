@@ -59,7 +59,8 @@ def require_commands():
     use_toolkit()
     missing = [name for name in TOOLS if not shutil.which(name)]
     if missing:
-        install = "sudo apt install qemu-system-x86 mtools cabextract tesseract-ocr" if sys.platform.startswith("linux") else BREW_LINE
+        install = ("sudo apt install qemu-system-x86 mtools cabextract tesseract-ocr" if sys.platform.startswith("linux")
+                   else PKGMAN_LINE if sys.platform.startswith("haiku") else BREW_LINE)
         raise RuntimeError("Missing " + ", ".join(missing) + ". Install: " + install)
 
 
@@ -619,8 +620,11 @@ def _run_setup(iso, disk, floppy, work, timeout, resume, live, bootstrap=False):
                         next_screen_check = elapsed + 0.5
                     if elapsed >= next_report and "NEO98_SETUP_START" in seen:
                         allocated = disk.stat().st_blocks * SECTOR // (1024 * 1024)
-                        print(f"setup: {int(elapsed // 60)} min elapsed, {allocated} MiB written to disk",
-                              flush=True)
+                        # A file system without sparse files (BFS of Renku OS)
+                        # has the whole disk allocated from the start.
+                        written = (f", {allocated} MiB written to disk"
+                                   if allocated < DISK_BYTES // (1024 * 1024) else "")
+                        print(f"setup: {int(elapsed // 60)} min elapsed{written}", flush=True)
                         next_report += 60
                     if "NEO98_DOS_BOOT" not in seen and elapsed > 180:
                         raise RuntimeError(f"DOS did not boot; see {qemu_log}")
@@ -1033,6 +1037,8 @@ def use_toolkit():
         os.environ["TESSDATA_PREFIX"] = str(kit / "share/tessdata")
 TOOLS = ("qemu-system-i386", "mformat", "mcopy", "mdel", "mmd", "mdir", "cabextract", "tesseract")
 BREW_LINE = "brew install qemu mtools cabextract tesseract"
+# Renku OS: HaikuPorts' packages.
+PKGMAN_LINE = "pkgman install qemu mtools cabextract tesseract tesseract_data_eng"
 
 
 def preserve_failure_logs(work):
