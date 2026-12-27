@@ -34,6 +34,8 @@ inline void Load(int &argc, char **&argv, LinuxHost::Options &options)
 {
     loaded = true;
     if (const char *file = getenv("NEO98_SETTINGS_FILE"); file && *file) HostSettings::FileOverride() = file;
+    else if (const char *folder = getenv("NEO98_SETTINGS_DIR"); folder && *folder)
+        HostSettings::FileOverride() = std::string(folder) + "/settings.ini"; // the tests' own folder, as on Linux
     else if (BPath path; find_directory(B_USER_SETTINGS_DIRECTORY, &path, true) == B_OK && path.Append("Neo98/settings.ini") == B_OK)
         HostSettings::FileOverride() = path.Path();
     if (!HostSettings::Load(saved)) return;

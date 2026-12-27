@@ -3,9 +3,14 @@
 #pragma once
 #include "linux_session.h"
 #include "../src/usb_keys.h"
+#ifdef __HAIKU__ // Renku: HostMenu of tools/host_menu_renku.h, no saved states
+#include "host_menu.h"
+#include "guest_screen_scale.h"
+#else
 #include "host_menu_linux.h"
 #include "guest_screen_scale.h"
 #include "host_savestate.h"
+#endif
 #include <algorithm>
 #include <cmath>
 #include <cstdarg>
@@ -188,13 +193,21 @@ class Script
     // When a step last handed the guest a key, a click or a move; the hang
     // observation of the host counts from it (tools/host_hang.h).
     std::chrono::steady_clock::time_point last_input = start;
+#ifdef __HAIKU__
+    void Pump(Session &session, void *window = nullptr) // Renku: tools/host_script_renku.h
+#else
     void Pump(Session &session, SDL_Window *window = nullptr)
+#endif
     {
         auto &app = *session.app;
         const unsigned language = HostKeymap::Language();
         const auto now = std::chrono::steady_clock::now();
         if (app.SystemRunnable()) busy_at = now;
+#ifdef __HAIKU__ // no saved states on Renku
+        const double real = std::chrono::duration<double>(now - start).count();
+#else
         const double real = std::chrono::duration<double>(now - start).count() - HostSaveState::SaveSeconds();
+#endif
         while (at < steps.size() && real - paused >= steps[at].time && !(hold_steps && hold_steps()))
         {
             const auto &step = steps[at];
@@ -277,6 +290,7 @@ class Script
             }
             else if (step.action == "mask" && mask_shot) mask_shot(step.value);
             else if (step.action == "hostshot" && host_shot) host_shot(step.value);
+#ifndef __HAIKU__ // an SDL event
             else if (step.action == "sdlkey")
             {
                 // sdlkey=USAGE,1 and sdlkey=USAGE,0: a key of the keyboard
@@ -291,11 +305,13 @@ class Script
                 SDL_PushEvent(&key);
                 Say("NEO98 HOST input sdlkey %d %s\n", step.x, step.y ? "down" : "up");
             }
+#endif
             else if (step.action == "focus" && focus_input)
             {
                 focus_input(step.x != 0);
                 Say("NEO98 HOST input focus=%d\n", step.x ? 1 : 0);
             }
+#ifndef __HAIKU__ // the GTK window and clipboard
             else if (step.action == "resize" && window)
             {
                 int width = 0, height = 0;
@@ -319,7 +335,9 @@ class Script
                 FILE *file = fopen(step.value.c_str(), "wb");
                 if (file) { fwrite(text.data(), 1, text.size(), file); fclose(file); }
             }
+#endif
             else if (step.action == "menu" && step.value == "describe" && describe_menu) describe_menu();
+#ifndef __HAIKU__ // the keys of the SDL host
             else if (step.action == "menu" && step.value.compare(0, 9, "shortcut=") == 0)
             {
                 // menu=shortcut=ctrl+shift+p: the keys of the host as a hand
@@ -348,6 +366,7 @@ class Script
                 }
                 Say("NEO98 HOST input shortcut %s\n", keys.c_str());
             }
+#endif
             else if (step.action == "menu")
             {
                 auto split = step.value.find('=') != std::string::npos ? step.value.find('=') : step.value.find(',');

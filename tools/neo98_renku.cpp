@@ -25,6 +25,7 @@
 #include "linux_session.h"
 #include "host_cd_image.h"
 #include "host_game_machine_renku.h"
+#include "host_script_renku.h"
 #include <AboutWindow.h>
 #include <Application.h>
 #include <Bitmap.h>
@@ -378,6 +379,7 @@ int32 RunMachine(void *data)
     };
     clipboard.Install();
     auto next_handoff = std::chrono::steady_clock::now();
+    RenkuScript::Script script; // NEO98_HOST_INPUT and NEO98_HOST_DEADLINE of the host tests
     while (running && !session.Finished())
     {
         std::deque<Input> input;
@@ -419,6 +421,7 @@ int32 RunMachine(void *data)
         HostMenu::Request request;
         bool menu_changed = false;
         const char *pause_why = nullptr;
+        const auto roots_before = roots; // a drive the menu changed goes to the DOS machine, as on Linux
         while (HostMenu::Next(request))
         {
             using Action = HostMenu::Action;
@@ -619,6 +622,9 @@ int32 RunMachine(void *data)
                 cdrom_letter = 0;
             }
         }
+#ifdef NEO98_WITH_DOSBOX
+        if (roots != roots_before) session.RefreshDos(&roots);
+#endif
         // Machine > Pause, and Pause when focus is lost, as on Linux.
         auto_paused = menu.pause_unfocused && !shared.focused;
         if (paused != (menu.paused || auto_paused))
@@ -645,6 +651,7 @@ int32 RunMachine(void *data)
         // Windows draws its pointer into its screen while the host's is hidden
         // over it (GuestView), as on Linux; off by default in User.
         User::ShowPointer(shared.pointer_in_guest && !last_console && !seamless.Shown());
+        if (!script.Pump(session)) running = false;
         if (!paused) session.app->Pump(8);
         // Windows ended: by ExitWindowsEx (the hook) or with its shell, as on Linux.
         unsigned end_flags = 0, end_code = 0;
