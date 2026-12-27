@@ -141,6 +141,8 @@ class ItemWindow final : public BWindow
     const unsigned guest;
     ItemView *view = nullptr;
     bool host_minimizing = false; // Minimize comes from the guest, not from Renku
+    bool minimized = false;       // as last asked, before the server has done it
+    bool guest_minimized = false; // as the guest showed it last
 
     // Keys go to Windows whatever Command does in the system, except Quit,
     // as in the main window of tools/neo98_renku.cpp.
@@ -180,11 +182,13 @@ class ItemWindow final : public BWindow
     {
         // Keys held when the window lost the keyboard go up for Windows.
         if (!active) { sink.release(); memset(last_states, 0, sizeof last_states); }
+        else if (minimized) return; // Renku passes the activation on as it minimizes
         events.Post({active ? Event::Activated : Event::Deactivated, guest});
     }
     void Minimize(bool minimize) override
     {
         if (!host_minimizing) events.Post({minimize ? Event::Minimize : Event::Restore, guest});
+        minimized = minimize;
         BWindow::Minimize(minimize);
     }
     // The guest's window closes as its own close box would close it; this
@@ -293,17 +297,7 @@ class Seamless
                 // Its BWindow goes to Deskbar's list of minimized windows.
                 if (found == windows.end()) continue;
                 present[item.id] = true;
-                ItemWindow *window = found->second;
-                if (window->Lock())
-                {
-                    if (!window->IsMinimized())
-                    {
-                        window->host_minimizing = true;
-                        window->Minimize(true);
-                        window->host_minimizing = false;
-                    }
-                    window->Unlock();
-                }
+                Minimized(found->second, true);
                 continue;
             }
             present[item.id] = true;
@@ -321,13 +315,8 @@ class Seamless
                         item.listed ? 1 : 0, User::Owner(item.id), item.title.c_str());
             }
             ItemWindow *window = found->second;
+            Minimized(window, false);
             if (!window->Lock()) continue;
-            if (window->IsMinimized())
-            {
-                window->host_minimizing = true;
-                window->Minimize(false);
-                window->host_minimizing = false;
-            }
             if (window->Frame().LeftTop() != frame.LeftTop()) window->MoveTo(frame.LeftTop());
             const bool resized = !window->view->bitmap || window->view->bitmap->Bounds() != BRect(0, 0, w - 1, h - 1);
             if (resized)
@@ -350,7 +339,15 @@ class Seamless
             window->Unlock();
         }
         for (auto it = windows.begin(); it != windows.end();)
-            if (!present.count(it->first))
+            if (!present.count(it->first) && User::IsWindow(it->first) && (User::Style(it->first) & 0x20000000u))
+            {
+                // Minimized and hidden (the shell's ARW_HIDE): its BWindow
+                // stays in Deskbar's list of minimized windows.
+                Minimized(it->second, true);
+                ++it;
+            }
+            else if (!present.count(it->first) && Waiting(it->first)) ++it; // shown again, not painted yet
+            else if (!present.count(it->first))
             {
                 fprintf(stderr, "NEO98 seamless close hwnd=%x\n", it->first);
                 if (focused == it->first) focused = 0;
@@ -364,7 +361,9 @@ class Seamless
         {
             foreground = selected;
             const auto found = windows.find(selected);
-            if (found != windows.end() && found->second->Lock())
+            // Not one Renku minimized: Activate would show it again while
+            // the guest still holds it in front, before it heard of it.
+            if (found != windows.end() && !found->second->minimized && found->second->Lock())
             {
                 found->second->Activate(true);
                 found->second->Unlock();
@@ -375,9 +374,11 @@ class Seamless
         // yet) goes back behind the windows that cover it there.
         std::vector<unsigned> stack;
         // Only the normal windows: the floating ones keep above them anyway,
-        // and one sent behind a floating window loses the keyboard.
+        // and one sent behind a floating window loses the keyboard; nor the
+        // minimized ones, which SendBehind would show again.
         for (const auto &item : items)
-            if (!item.minimized && windows.count(item.id) && windows[item.id]->Feel() == B_NORMAL_WINDOW_FEEL)
+            if (!item.minimized && windows.count(item.id) && windows[item.id]->Feel() == B_NORMAL_WINDOW_FEEL &&
+                !windows[item.id]->minimized)
                 stack.push_back(item.id);
         if (stack != order)
         {
@@ -435,7 +436,29 @@ class Seamless
 
     static void Quit(ItemWindow *window)
     {
-        if (window->Lock()) window->Quit();
+        // Quit restores a minimized window first: the guest's is not told.
+        if (window->Lock()) { window->host_minimizing = true; window->Quit(); }
+    }
+    // The guest minimized or restored the window.
+    bool Waiting(unsigned h) const
+    {
+        const auto seen = mask.seen.find(h);
+        return seen != mask.seen.end() && seen->second.waiting;
+    }
+    // Only a change on the guest's side counts: a window Renku has just
+    // minimized is not restored before the guest has heard of it.
+    static void Minimized(ItemWindow *window, bool minimized)
+    {
+        if (window->guest_minimized == minimized) return;
+        window->guest_minimized = minimized;
+        if (!window->Lock()) return;
+        if (window->minimized != minimized)
+        {
+            window->host_minimizing = true;
+            window->Minimize(minimized);
+            window->host_minimizing = false;
+        }
+        window->Unlock();
     }
     // The host's window hides while the guest's windows are its own, and
     // comes back with the desktop.
