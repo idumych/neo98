@@ -655,7 +655,7 @@ int32 RunMachine(void *data)
         // Windows draws its pointer into its screen while the host's is hidden
         // over it (GuestView), as on Linux; off by default in User.
         User::ShowPointer(shared.pointer_in_guest && !last_console && !seamless.Shown());
-        if (!script.Pump(session)) running = !(quit = script.expired);
+        if (!script.Pump(session)) { running = false; quit = script.expired; }
         dos_failures.Pump(session);
         if (!paused) session.app->Pump(8);
         // Windows ended: by ExitWindowsEx (the hook) or with its shell, as on Linux.
