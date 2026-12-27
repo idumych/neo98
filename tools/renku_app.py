@@ -9,7 +9,8 @@ tool on PATH:
     . /path/to/tc/env.sh
     python3 tools/renku_app.py                 # build/renku/neo98-cli
     python3 tools/renku_app.py test_fiber ...  # tools/<name>.cpp as well
-    python3 tools/renku_app.py --host          # build/renku/neo98-host, the BeAPI host
+    python3 tools/renku_app.py --host          # build/renku/neo98-host, the BeAPI host,
+                                               # and libdosbox-pure.so, its DOS machine
     python3 tools/renku_app.py --tests         # every test of TESTS and run-tests.sh
 
 The runtime is the `sources` list of tools/native_app.py, compiled as the Linux
@@ -129,10 +130,45 @@ def link(name, objects, libraries):
     binary = OUT / name
     # The 64 KiB aligned JIT pool (src/jit_memory.cpp) would give .bss a LOAD
     # segment with no file bytes of its own, which Renku's loader cannot map.
-    subprocess.run([cxx, *map(str, objects), *cross_link, '-Wl,-z,max-page-size=0x10000', *libraries,
+    # libgcc_s: the cross GCC links only the static libgcc, so crtbeginS.o's
+    # weak __register_frame_info stays null, no unwind table is registered,
+    # and every C++ throw ends in terminate().
+    subprocess.run([cxx, *map(str, objects), *cross_link, '-Wl,-z,max-page-size=0x10000', *libraries, '-lgcc_s',
                     '-o', str(binary)], cwd=ROOT, check=True)
     print(f'Renku: {binary}')
     return binary
+
+
+def dos_core():
+    """The DOS machine's core, build/renku/libdosbox-pure.so: DOSBox Pure with
+    the patches of tools/build_dosbox_pure.py, compiled with Renku's GCC
+    (no -flto: the cross GCC has no LTO plugin) and linked with the exports
+    that script gives the Linux library. tools/host_dos_vm.cpp opens one copy
+    of it per DOS session. The clone is written only where a patched file
+    changed, so compile_objects rebuilds only what changed."""
+    import build_dosbox_pure as dbp
+    from unicorn_dependencies import ensure
+    ensure('dosbox-pure')
+    source = OUT / 'dosbox-pure'
+    if not (source / 'Makefile').is_file():
+        dbp.clone_tree(source)
+    files = {**{name: text.encode() for name, text in dbp.patched_sources().items()},
+             'neo98_dbp.h': dbp.INTERFACE.read_bytes(),
+             **{name: origin.read_bytes() for name, origin in dbp.EXTRA.items()}}
+    for name, data in files.items():
+        if not (source / name).is_file() or (source / name).read_bytes() != data:
+            (source / name).write_bytes(data)
+    flags = [f for f in dbp.FLAGS if f not in ('-flto', '-pthread', '-Wno-unknown-warning-option')]
+    flags += ['-fPIC', '-I', str(source / 'include'), '-I', str(source)]
+    objects = compile_objects([(source / name, 'dbp~' + name.replace('/', '~')) for name in dbp.sources()], flags)
+    exports = OUT / 'dosbox-pure-exports.txt'
+    exports.write_text('{ global: ' + ' '.join(name[1:] + ';' for name in dbp.EXPORTS) + ' local: *; };\n')
+    cxx, _, cross_link = toolchain()
+    core = OUT / 'libdosbox-pure.so'
+    subprocess.run([cxx, '-shared', '-Wl,-Bsymbolic', '-Wl,--version-script=' + str(exports),
+                    *map(str, objects), *cross_link, '-lgcc_s', '-o', str(core)], cwd=ROOT, check=True)
+    print(f'Renku: {core}')
+    return core
 
 
 # The command-line runner, or with host the graphical one of Renku
@@ -143,7 +179,16 @@ def build_cli(host=False):
     package('libiconv')
     flags = [*FLAGS, '-idirafter', str(iconv / 'develop/headers'), *(['-DNEO98_NO_UNICORN'] if direct else [])]
     main, name = ('neo98_renku', 'neo98-host') if host else ('neo98_cli', 'neo98-cli')
+    if host:
+        # The DOS machine (tools/linux_session.h's RefreshDos), with its core beside the host.
+        from build_dosbox_pure import state_identity
+        flags.append('-DNEO98_WITH_DOSBOX')
+        core = dos_core()
     objects = compile_objects([(ROOT / f'tools/{main}.cpp', main)], flags)
+    if host:
+        objects += compile_objects([(ROOT / 'tools/host_dos_vm.cpp', 'host_dos_vm')],
+                                   [*flags, f'-DNEO98_DOSBOX_CORE="{core.name}"',
+                                    f'-DNEO98_DOS_CORE_ID="{state_identity()}"'])
     libraries = [str(DEPS / 'libiconv/lib/libiconv.so.2'), '-lnetwork', '-lbsd']
     if host:
         libraries += ['-lbe', '-lmedia', '-ltracker']
