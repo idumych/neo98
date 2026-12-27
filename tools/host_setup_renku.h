@@ -69,8 +69,10 @@ inline std::string Script()
     image_info image;
     for (int32 cookie = 0; get_next_image_info(B_CURRENT_TEAM, &cookie, &image) == B_OK;)
         if (image.type == B_APP_IMAGE) { exe = std::filesystem::absolute(image.name); break; }
-    const auto packaged = exe.parent_path() / "../data/neo98/setup/tools/linux_setup.py";
-    if (std::filesystem::is_regular_file(packaged)) return packaged.string();
+    // The package's apps/Neo98/Neo98 with the scripts in data/neo98, a bin/ program, then a build tree.
+    for (const char *relative : {"../../data/neo98/setup/tools/linux_setup.py", "../data/neo98/setup/tools/linux_setup.py"})
+        if (const auto packaged = exe.parent_path() / relative; std::filesystem::is_regular_file(packaged))
+            return packaged.string();
     return (exe.parent_path() / "../../tools/linux_setup.py").string();
 }
 inline std::string Program(const char *name)
