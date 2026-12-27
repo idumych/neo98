@@ -1209,6 +1209,15 @@ class Vulkan final : public Gpu::Backend
         vkEnumeratePhysicalDevices(instance, &count, nullptr);
         std::vector<VkPhysicalDevice> devices(count);
         vkEnumeratePhysicalDevices(instance, &count, devices.data());
+#if defined(__HAIKU__)
+        // The Linux loader lists GPUs before software drivers; Renku's keeps
+        // the order of its driver files, so a GPU's driver goes first here.
+        std::stable_partition(devices.begin(), devices.end(), [](VkPhysicalDevice d) {
+            VkPhysicalDeviceProperties p;
+            vkGetPhysicalDeviceProperties(d, &p);
+            return p.deviceType != VK_PHYSICAL_DEVICE_TYPE_CPU;
+        });
+#endif
         for (auto candidate : devices)
         {
             VkPhysicalDeviceFeatures f;
