@@ -26,6 +26,7 @@
 #include "host_cd_image.h"
 #include "host_game_machine_renku.h"
 #include "host_script_renku.h"
+#include "host_dos_mode_renku.h"
 #include <AboutWindow.h>
 #include <Application.h>
 #include <Bitmap.h>
@@ -285,7 +286,8 @@ int32 RunMachine(void *data)
     bool seamless_dirty = true;
     std::map<unsigned, UsbKeys::Key> held; // by USB usage
     unsigned buttons = 0;
-    bool running = true, reboot = false, exitwindows = false, paused = false, auto_paused = false;
+    bool running = true, reboot = false, exitwindows = false, paused = false, auto_paused = false, quit = false;
+    unsigned session_code = 0; // the code of Windows' end: MS-DOS mode (tools/host_dos_mode_renku.h)
     // The menu's state, as tools/neo98_linux.cpp keeps it.
     HostMenu::State menu;
     menu.scale = int(options.scale == 2 ? 2 : 1);
@@ -426,7 +428,7 @@ int32 RunMachine(void *data)
         {
             using Action = HostMenu::Action;
             menu_changed = true;
-            if (request.action == Action::Quit) running = false;
+            if (request.action == Action::Quit) running = !(quit = true);
             else if (request.action == Action::Reboot) { reboot = true; running = false; }
             else if (request.action == Action::Pause) { menu.paused = !menu.paused; pause_why = "menu"; }
             else if (request.action == Action::PauseUnfocused) menu.pause_unfocused = !menu.pause_unfocused;
@@ -651,7 +653,7 @@ int32 RunMachine(void *data)
         // Windows draws its pointer into its screen while the host's is hidden
         // over it (GuestView), as on Linux; off by default in User.
         User::ShowPointer(shared.pointer_in_guest && !last_console && !seamless.Shown());
-        if (!script.Pump(session)) running = false;
+        if (!script.Pump(session)) running = !(quit = script.expired);
         if (!paused) session.app->Pump(8);
         // Windows ended: by ExitWindowsEx (the hook) or with its shell, as on Linux.
         unsigned end_flags = 0, end_code = 0;
@@ -660,6 +662,7 @@ int32 RunMachine(void *data)
         {
             const unsigned flags = session_end.requested ? session_end.flags : end_flags;
             reboot = exitwindows = !(flags & 9) || (flags & 2);
+            session_code = session_end.requested ? session_end.code : end_code;
             running = false;
         }
         vulkan.Enable(!menu.seamless);
@@ -741,6 +744,7 @@ int32 RunMachine(void *data)
     seamless.Close();
     shared.machine_running = false;
     if (session.app->Status() == X86::Application::Failed) fprintf(stderr, "%s\n", session.app->Error());
+    reboot |= RenkuDosMode::End(session, exitwindows, session_code, quit);
     if (reboot)
     {
         // The next machine starts from the drive and the registry's journal,
@@ -1314,6 +1318,7 @@ int main(int argc, char **argv)
     else RenkuSettings::Load(argc, argv, options);
     if (!LinuxHost::Parse(argc, argv, options)) { LinuxHost::Help(true); return 2; }
     if (options.help) { LinuxHost::Help(true); return 0; }
+    RenkuDosMode::Begin(options);
     // Drive C: from the settings when neither the command line nor the
     // environment names one.
     bool named = getenv("NEO98_WIN98_ROOT") != nullptr;

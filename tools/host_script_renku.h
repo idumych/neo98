@@ -8,13 +8,15 @@
 //
 // shortcut: the steps that need the SDL or GTK host (sdlkey=, menu=shortcut=,
 // resize=, pb*=) and saved states are left out; a script with them says
-// "Unknown Linux test input".
+// "Unknown Linux test input". A game machine ends headless with its first
+// program too.
 #pragma once
 #include "host_input_linux.h"
 #include "host_menu_renku.h"
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 
 namespace HostMenu
 {
@@ -64,11 +66,19 @@ class Script
     LinuxHost::Script steps;
     const char *deadline = getenv("NEO98_HOST_DEADLINE");
     std::chrono::steady_clock::time_point start = std::chrono::steady_clock::now();
+    // SDL_VIDEODRIVER=dummy, the tests' "no screen": as on Linux and the Mac
+    // nobody can close the window, so the host ends when its first program has.
+    const bool headless = getenv("SDL_VIDEODRIVER") && !strcmp(getenv("SDL_VIDEODRIVER"), "dummy");
 
   public:
-    // False once NEO98_HOST_DEADLINE has passed: the host ends, as on Linux.
+    bool expired = false; // NEO98_HOST_DEADLINE has passed
+    // False once NEO98_HOST_DEADLINE has passed, or headless the first
+    // program has ended: the host ends, as on Linux.
     bool Pump(LinuxHost::Session &session)
     {
+        if (headless && (session.app->Status() == X86::Application::Exited ||
+                         session.app->Status() == X86::Application::Failed))
+            return false;
         steps.Pump(session);
         if (deadline && *deadline &&
             std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count() >= strtod(deadline, nullptr))
@@ -76,7 +86,7 @@ class Script
             printf("NEO98 HOST deadline %s s reached\n", deadline);
             fflush(stdout);
             deadline = nullptr;
-            return false;
+            return !(expired = true);
         }
         return true;
     }
