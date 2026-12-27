@@ -1,0 +1,18 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// The resources of the Renku OS app (packaging/renku/build-hpkg.sh adds the
+// version and the icon of tools/renku_icon.py).
+resource app_signature "application/x-vnd.neo98";
+// A second start hands its file to the running host itself (tools/host_single.h),
+// and a restart starts the next machine while this one ends.
+resource app_flags B_MULTIPLE_LAUNCH;
+// What Tracker offers to open with Neo98, as the Linux launcher's MimeType
+// (tools/linux_desktop_install.py); post-install/neo98-file-types adds the types
+// Renku OS lacks.
+resource file_types message {
+	"types" = "application/x-ms-dos-executable",
+	"types" = "application/x-ms-shortcut",
+	"types" = "application/x-neo98-pif",
+	"types" = "application/x-bat",
+	"types" = "application/x-cd-image",
+	"types" = "application/x-cue"
+};

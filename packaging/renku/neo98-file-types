@@ -1,0 +1,14 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Post-install: the file types of Windows that Renku OS doesn't know, so that
+# Tracker recognises the files and opens them with Neo98. -add leaves a type that
+# is already there alone.
+add() { type=$1 short=$2; shift 2
+	set -- $(for e in "$@"; do printf -- '-extension %s ' "$e"; done)
+	setmime -add "$type" -short "$short" -preferredAppSig application/x-vnd.neo98 "$@" ; }
+add application/x-ms-dos-executable "Windows program" exe com
+add application/x-ms-shortcut "Windows shortcut" lnk
+add application/x-neo98-pif "Windows program information" pif
+add application/x-bat "Windows batch file" bat
+add application/x-cue "CD image cue sheet" cue
+exit 0

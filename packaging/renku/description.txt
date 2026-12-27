@@ -1,0 +1,3 @@
+Neo98 runs the programs and games of Windows 98 on your Renku OS desktop, each in a window of its own or on the whole Windows desktop in one window. It brings its own implementation of the core of Windows and runs the programs' x86 code directly on the processor, without a virtual PC.
+
+You need a Windows 98 SE installation that Neo98 set up, for example on Linux or a Mac. The package contains no Windows files.

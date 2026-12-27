@@ -1,0 +1,10 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Pre-uninstall: the file types post-install/neo98-file-types added go again,
+# unless another application has taken them over since.
+for type in application/x-ms-dos-executable application/x-ms-shortcut application/x-neo98-pif \
+		application/x-bat application/x-cue; do
+	setmime -dump "$type" 2>/dev/null | grep -q 'preferredAppSig application/x-vnd.neo98' &&
+		setmime -remove "$type"
+done
+exit 0
