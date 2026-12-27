@@ -22,7 +22,7 @@ virtual machines.
 | Drag and drop from Tracker, Renku folders as drives, settings | work |
 | Setup assistant with an existing Windows 98 folder | works |
 | Installing Windows 98 from an ISO on Renku | not yet: needs Python 3, QEMU, mtools, cabextract and tesseract from HaikuPorts |
-| Vulkan and 3D | no: Renku has no Vulkan driver yet |
+| Vulkan and 3D | not ported yet. Renku has Vulkan: Mesa 26's lavapipe with `VK_RENKU_surface` (RenkuOSPorts), and GPU drivers for PowerVR, V3D and Intel Gen9 in progress |
 | Package | `neo98-<version>-1-x86_64.hpkg`, with an icon and the Windows file types |
 
 | | |
