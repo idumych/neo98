@@ -130,7 +130,10 @@ def link(name, objects, libraries):
     binary = OUT / name
     # The 64 KiB aligned JIT pool (src/jit_memory.cpp) would give .bss a LOAD
     # segment with no file bytes of its own, which Renku's loader cannot map.
-    subprocess.run([cxx, *map(str, objects), *cross_link, '-Wl,-z,max-page-size=0x10000', *libraries,
+    # libgcc_s: the cross GCC links only the static libgcc, so crtbeginS.o's
+    # weak __register_frame_info stays null, no unwind table is registered,
+    # and every C++ throw ends in terminate().
+    subprocess.run([cxx, *map(str, objects), *cross_link, '-Wl,-z,max-page-size=0x10000', *libraries, '-lgcc_s',
                     '-o', str(binary)], cwd=ROOT, check=True)
     print(f'Renku: {binary}')
     return binary
@@ -163,7 +166,7 @@ def dos_core():
     cxx, _, cross_link = toolchain()
     core = OUT / 'libdosbox-pure.so'
     subprocess.run([cxx, '-shared', '-Wl,-Bsymbolic', '-Wl,--version-script=' + str(exports),
-                    *map(str, objects), *cross_link, '-o', str(core)], cwd=ROOT, check=True)
+                    *map(str, objects), *cross_link, '-lgcc_s', '-o', str(core)], cwd=ROOT, check=True)
     print(f'Renku: {core}')
     return core
 
