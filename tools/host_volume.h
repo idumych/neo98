@@ -28,6 +28,7 @@
 #include "host_cd_image.h"
 #include "../src/win98_short_alias.h"
 #include <algorithm>
+#include <atomic>
 #include <cerrno>
 #include <cstdio>
 #include <cstdlib>
@@ -753,6 +754,23 @@ class Drive final : public Volume::Backend
     {
 #ifdef __APPLE__
         return info.st_mtimespec;
+#elif defined(__HAIKU__)
+        // BFS keeps a time in steps of 262 us, so another writer's change
+        // right after a look can leave the folder's time as it was. A time
+        // that close to now proves nothing: it comes back as a value no
+        // other one equals, and the next look reads the folder again. A
+        // time ahead of the clock is safe, as any change sets it back.
+        static std::atomic<long long> trusted{0}; // ns: older times are safe
+        static std::atomic<long> unique{0};
+        const long long changed = info.st_mtim.tv_sec * 1000000000ll + info.st_mtim.tv_nsec, margin = 2000000;
+        if (changed < trusted.load(std::memory_order_relaxed))
+            return info.st_mtim;
+        struct timespec now;
+        clock_gettime(CLOCK_REALTIME, &now);
+        trusted.store(now.tv_sec * 1000000000ll + now.tv_nsec - margin, std::memory_order_relaxed);
+        if (changed < trusted.load(std::memory_order_relaxed) || changed > trusted.load(std::memory_order_relaxed) + 2 * margin)
+            return info.st_mtim;
+        return timespec{-1, unique.fetch_add(1, std::memory_order_relaxed)};
 #else
         return info.st_mtim;
 #endif
