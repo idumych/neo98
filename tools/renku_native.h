@@ -172,17 +172,19 @@ inline int MemoryFile()
     static std::atomic<unsigned> serial{0};
     char name[64];
     snprintf(name, sizeof name, "/neo98-%ld-%u", long(getpid()), serial.fetch_add(1));
-    int fd = shm_open(name, O_RDWR | O_CREAT | O_EXCL, 0600);
-    rlimit files;
-    // shortcut: the direct CPU keeps a file for every guest mapping, more
-    // than the 256 descriptors a Renku team starts with. Raise to the 8192
-    // the kernel allows; a merged backing would need no descriptors at all.
-    if (fd < 0 && errno == EMFILE && !getrlimit(RLIMIT_NOFILE, &files) && files.rlim_cur < files.rlim_max)
-    {
+    // shortcut: the direct CPU keeps a descriptor for every guest mapping
+    // (DirectCpu::MapHost duplicates one per mapping of a shared file), far
+    // more than the 256 a Renku team starts with. Raise to the 8192 the
+    // kernel allows before the first file; a merged backing would need no
+    // descriptors at all.
+    static const bool raised = [] {
+        rlimit files;
+        if (getrlimit(RLIMIT_NOFILE, &files) || files.rlim_cur >= files.rlim_max) return false;
         files.rlim_cur = files.rlim_max;
-        if (!setrlimit(RLIMIT_NOFILE, &files))
-            fd = shm_open(name, O_RDWR | O_CREAT | O_EXCL, 0600);
-    }
+        return !setrlimit(RLIMIT_NOFILE, &files);
+    }();
+    (void)raised;
+    int fd = shm_open(name, O_RDWR | O_CREAT | O_EXCL, 0600);
     if (fd >= 0)
         shm_unlink(name);
     return fd;
