@@ -330,9 +330,37 @@ RUNDLL32.EXE USER.EXE,ExitWindows
 '''), "::/Neo98/FINISH.BAT", scratch)
 
 
+class NvmmStalled(RuntimeError):
+    """The PC under NVMM did not reach DOS; QEMU's translator takes over."""
+
+
+accel_choice = None
+
+
+def accelerator():
+    """Renku OS's NVMM where its device is there and QEMU was built with it;
+    elsewhere, or once NVMM stalled, QEMU's own translator."""
+    global accel_choice
+    if accel_choice is None:
+        accel_choice = _accelerator()
+    return accel_choice
+
+
+def _accelerator():
+    if sys.platform.startswith("haiku") and os.path.exists("/dev/misc/nvmm"):
+        try:
+            accels = subprocess.run(("qemu-system-i386", "-accel", "help"), capture_output=True, text=True,
+                                    stdin=subprocess.DEVNULL, timeout=20).stdout.split()
+        except (OSError, subprocess.TimeoutExpired):
+            accels = []
+        if "nvmm" in accels:
+            return "nvmm"
+    return "tcg"
+
+
 def qemu_args(iso, disk, floppy, serial, monitor):
     firmware = toolkit() / "share/qemu" if toolkit() else None
-    args = ["qemu-system-i386", *(["-L", str(firmware)] if firmware and firmware.is_dir() else []), "-M", "pc", "-accel", "tcg", "-cpu", "pentium2",
+    args = ["qemu-system-i386", *(["-L", str(firmware)] if firmware and firmware.is_dir() else []), "-M", "pc", "-accel", accelerator(), "-cpu", "pentium2",
             "-m", "128", "-smp", "1", "-vga", "cirrus", "-nic", "none",
             "-display", "none", "-no-reboot", "-serial", f"file:{serial}",
             "-monitor", f"unix:{monitor},server=on,wait=off",
@@ -519,9 +547,17 @@ class SetupPreview:
 
 
 def run_setup(iso, disk, floppy, work, timeout, resume=False, preview=None, bootstrap=False):
+    global accel_choice
     live = SetupPreview(work / "monitor.sock", work, preview)
     try:
-        return _run_setup(iso, disk, floppy, work, timeout, resume, live, bootstrap)
+        try:
+            return _run_setup(iso, disk, floppy, work, timeout, resume, live, bootstrap)
+        except NvmmStalled:
+            # NVMM under nested virtualisation can start a PC that never runs;
+            # nothing reached the disk before DOS, so the run starts over.
+            print("setup: NVMM did not start the PC; using QEMU's translator", flush=True)
+            accel_choice = "tcg"
+            return _run_setup(iso, disk, floppy, work, timeout, resume, live, bootstrap)
     finally:
         live.close()
 
@@ -626,6 +662,8 @@ def _run_setup(iso, disk, floppy, work, timeout, resume, live, bootstrap=False):
                                    if allocated < DISK_BYTES // (1024 * 1024) else "")
                         print(f"setup: {int(elapsed // 60)} min elapsed{written}", flush=True)
                         next_report += 60
+                    if "NEO98_DOS_BOOT" not in seen and elapsed > 60 and accelerator() == "nvmm" and not resume:
+                        raise NvmmStalled("NVMM did not reach DOS")
                     if "NEO98_DOS_BOOT" not in seen and elapsed > 180:
                         raise RuntimeError(f"DOS did not boot; see {qemu_log}")
                     if "NEO98_SETUP_START" not in seen and elapsed > 600:
