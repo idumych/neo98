@@ -35,12 +35,14 @@
 #include <MenuBar.h>
 #include <MenuItem.h>
 #include <Path.h>
+#include <Region.h>
 #include <Screen.h>
 #include <View.h>
 #include <Window.h>
 #include <image.h>
 #include <algorithm>
 #include <atomic>
+#include <cmath>
 #include <deque>
 #include <filesystem>
 #include <fstream>
@@ -735,8 +737,27 @@ class GuestView final : public BView
     std::unique_ptr<BBitmap> bitmap;
     void Draw(BRect) override
     {
-        if (bitmap) DrawBitmap(bitmap.get(), bitmap->Bounds(), Bounds(), B_FILTER_BITMAP_BILINEAR);
-        else FillRect(Bounds());
+        if (!bitmap) { FillRect(Bounds()); return; }
+        // Black bars beside or above the picture where the screen has
+        // another shape than the guest's, as the Linux host letterboxes.
+        const BRect picture = Picture();
+        BRegion bars(Bounds());
+        bars.Exclude(picture);
+        FillRegion(&bars);
+        DrawBitmap(bitmap.get(), bitmap->Bounds(), picture, B_FILTER_BITMAP_BILINEAR);
+    }
+    // Where the guest's screen is shown: all of the view, or in full screen
+    // the largest rectangle of the guest's shape in the middle of it.
+    BRect Picture() const
+    {
+        const BRect view = Bounds();
+        if (!bitmap) return view;
+        const float cw = bitmap->Bounds().Width() + 1, ch = bitmap->Bounds().Height() + 1;
+        const float vw = view.Width() + 1, vh = view.Height() + 1;
+        const float factor = std::min(vw / cw, vh / ch);
+        const float w = std::round(cw * factor), h = std::round(ch * factor);
+        const float left = std::floor((vw - w) / 2), top = std::floor((vh - h) / 2);
+        return BRect(left, top, left + w - 1, top + h - 1);
     }
     // The guest draws its own pointer into its screen; the host's would cover it.
     void MouseMoved(BPoint where, uint32 transit, const BMessage *) override
@@ -770,9 +791,9 @@ class GuestView final : public BView
         if (!bitmap) return;
         uint32 held = 0;
         if (const BMessage *message = Window()->CurrentMessage()) held = uint32(message->GetInt32("buttons", 0));
-        const BRect canvas = bitmap->Bounds(), view = Bounds();
-        const int x = int(where.x * (canvas.Width() + 1) / (view.Width() + 1));
-        const int y = int(where.y * (canvas.Height() + 1) / (view.Height() + 1));
+        const BRect canvas = bitmap->Bounds(), view = Picture();
+        const int x = std::clamp(int((where.x - view.left) * (canvas.Width() + 1) / (view.Width() + 1)), 0, int(canvas.Width()));
+        const int y = std::clamp(int((where.y - view.top) * (canvas.Height() + 1) / (view.Height() + 1)), 0, int(canvas.Height()));
         Queue({Input::Mouse, x, y, int(held & 7)});
     }
 };
@@ -1071,9 +1092,9 @@ class MainWindow final : public BWindow
         SetFullscreen(state->GetBool("fullscreen"));
     }
     // Full screen: no border, no menu bar (Command+Shift+F comes back), the
-    // guest's screen stretched over the whole of the host's.
-    // shortcut: stretched, not letterboxed as on Linux; Windows is offered
-    // the host's screen size as a mode (OfferHostScreen), which fills it.
+    // guest's screen as large as it fits, letterboxed (GuestView::Picture);
+    // Windows is offered the host's screen size as a mode (OfferHostScreen),
+    // which fills it.
     void FrameMoved(BPoint where) override
     {
         BWindow::FrameMoved(where);
