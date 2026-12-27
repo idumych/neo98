@@ -7,8 +7,8 @@
 // (tools/host_menu_renku.h) and draws the frames it hands over.
 //
 // shortcut: left out for now, as the first native host: seamless windows,
-// Vulkan/3D, game machines and saved states, the setup assistant, the DOS
-// machine, the clipboard, updates, cameras and the microphone.
+// Vulkan/3D, game machines and saved states, the DOS
+// machine, updates, cameras and the microphone.
 #define private public
 #include "../src/x86_app.h"
 #undef private
@@ -20,6 +20,7 @@
 #include "host_dialogs_renku.h"
 #include "host_menu_renku.h"
 #include "host_settings_renku.h"
+#include "host_setup_renku.h"
 #include "linux_session.h"
 #include "host_cd_image.h"
 #include <AboutWindow.h>
@@ -1033,7 +1034,7 @@ class MainWindow final : public BWindow
         while (!reason.empty() && reason.back() == '\n') reason.pop_back();
         if (const auto line = reason.rfind('\n'); line != std::string::npos) reason = reason.substr(line + 1);
         if (!reason.compare(0, 7, "Neo98: ")) reason = reason.substr(7);
-        // shortcut: no setup assistant on Renku yet; the alert offers the folder instead.
+        // A machine that fails to start: the alert offers another folder.
         if (const auto setup = reason.find(" Run the setup assistant."); setup != std::string::npos) reason.erase(setup);
         std::string message = "Windows 98 could not start.\n\n" + reason + "\n\n";
         message += MachinePath().empty() && !getenv("NEO98_WIN98_ROOT")
@@ -1056,6 +1057,18 @@ class Neo98App final : public BApplication
     explicit Neo98App(Arguments &arguments) : BApplication(AppSignature), arguments(arguments) {}
     void ReadyToRun() override
     {
+        // No Windows 98 yet: the setup assistant, and a new start with what it chose.
+        if (RenkuSetup::Needed(arguments.argc, arguments.argv))
+        {
+            (new RenkuSetup::Window([this](const std::string &folder) {
+                if (!RenkuSetup::Remember(folder)) return;
+                arguments.restart = true;
+                for (int i = 0; i < arguments.argc; ++i)
+                    if (strcmp(arguments.argv[i], "--setup-linux")) arguments.restart_arguments.emplace_back(arguments.argv[i]);
+                PostMessage(B_QUIT_REQUESTED);
+            }))->Show();
+            return;
+        }
         window = new MainWindow(arguments);
         arguments.window = BMessenger(window);
         window->Show();
