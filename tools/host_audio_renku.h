@@ -44,6 +44,7 @@ class Device
     // play cursor (src/x86_dsound_vxd.cpp).
     static constexpr unsigned BlockFrames = 1024;
     std::unique_ptr<BSoundPlayer> player;
+    bool told = false;          // the player's format, once in the log
     BLocker lock{"neo98 sound"};
     bool refused = false;
 
@@ -58,9 +59,15 @@ class Device
         format.byte_order = B_MEDIA_HOST_ENDIAN;
         format.buffer_size = BlockFrames * 2 * Sound::OutputChannels;
         player = std::make_unique<BSoundPlayer>(&format, "Neo98", [](void *self, void *buffer, size_t bytes,
-                                                                     const media_raw_audio_format &) {
+                                                                     const media_raw_audio_format &given) {
             auto &device = *(Device *)self;
             device.lock.Lock();
+            if (!device.told)
+            {
+                device.told = true;
+                fprintf(stderr, "Neo98: sound output %.0f Hz, %u channels, format 0x%x\n", given.frame_rate,
+                        unsigned(given.channel_count), unsigned(given.format));
+            }
             Sound::Shared().Render((short *)buffer, unsigned(bytes / (2 * Sound::OutputChannels)));
             device.lock.Unlock();
         }, nullptr, this);

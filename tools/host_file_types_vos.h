@@ -28,15 +28,19 @@ inline void Install(const char *signature)
     {
         BMimeType type(entry.type);
         if (type.InitCheck() != B_OK) continue;
-        if (!type.IsInstalled())
+        if (!type.IsInstalled()) type.Install();
+        if (!type.IsInstalled()) continue;
+        // Each part on its own: a type an earlier start left half made gets the rest.
+        BMessage extensions;
+        if (type.GetFileExtensions(&extensions) != B_OK || extensions.IsEmpty())
         {
-            if (type.Install() != B_OK) continue;
-            BMessage extensions;
+            extensions.MakeEmpty();
             for (const char *extension : entry.extensions)
                 if (extension) extensions.AddString("extensions", extension);
             type.SetFileExtensions(&extensions);
-            type.SetShortDescription(entry.description);
         }
+        char description[B_MIME_TYPE_LENGTH];
+        if (type.GetShortDescription(description) != B_OK || !description[0]) type.SetShortDescription(entry.description);
         char preferred[B_MIME_TYPE_LENGTH];
         if (type.GetPreferredApp(preferred) != B_OK || !preferred[0]) type.SetPreferredApp(signature);
     }
