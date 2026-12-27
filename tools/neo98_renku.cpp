@@ -458,6 +458,46 @@ int32 RunMachine(void *data)
             }
             else if (request.action == Action::CtrlAltDelete) X86::Application::RequestCtrlAltDelete();
             else if (request.action == Action::Report) session.Report("host-request");
+            else if (request.action == Action::GameList)
+            {
+                std::vector<HostDialogsRenku::Game> games;
+                for (const auto &game : HostGameMachine::List(roots['C']))
+                    games.push_back({game.name, game.folder, game.running});
+                (new HostDialogsRenku::GameListWindow(games))->Show();
+            }
+            else if (request.action == Action::GameLaunch)
+            {
+                const auto folder = HostGameMachine::Resolve(request.path, roots['C']);
+                if (folder.empty() || !HostGameMachine::Spawn({Executable(), "--game-machine", folder}, {}))
+                    HostMenu::Notice("Game machine", "Could not start the game machine.", B_WARNING_ALERT);
+            }
+            else if (request.action == Action::GameCreate)
+            {
+                // As on Linux: a clone of this machine with write layers
+                // above its drives, which runs the one program.
+                HostGameMachine::Request make;
+                make.machine = roots['C'];
+                make.program = GuestPath(request.path, roots);
+                if (make.program.empty()) map_host_file(request.path, make.program);
+                make.program_file = request.path;
+                make.source.scale = menu.scale;
+                make.source.seamless = menu.seamless;
+                make.source.online = menu.online;
+                make.source.net_listen = menu.net_listen;
+                make.source.pause_unfocused = menu.pause_unfocused;
+                for (const auto &root : roots)
+                    if (root.first > 'C' && Volume::Type(root.first) != Volume::Cdrom)
+                        make.source.drives[root.first - 'A'] = root.second;
+                for (unsigned port = 0; port < 4; ++port) make.source.com[port] = menu.com[port];
+                Registry::Flush();
+                HostGameMachine::Result result;
+                if (!HostGameMachine::Create(make, Executable(), result))
+                    HostMenu::Notice("Game machine", result.error.c_str(), B_WARNING_ALERT);
+                else if (!HostGameMachine::Spawn({Executable(), "--game-machine", result.folder}, {}))
+                    HostMenu::Notice("Game machine", "The game machine was created but could not be started.", B_WARNING_ALERT);
+                else
+                    fprintf(stderr, "NEO98 game machine created name=%s folder=%s\n", result.name.c_str(), result.folder.c_str());
+            }
             else if (request.action == Action::Open)
             {
                 // A disc image is put into the CD-ROM drive, as on Linux.
@@ -728,6 +768,8 @@ class MainWindow final : public BWindow
         bar = new BMenuBar(BRect(0, 0, 0, 0), "menu bar");
         auto *file = new BMenu("File");
         file->AddItem(Item("Open program" B_UTF8_ELLIPSIS, Action::Open));
+        file->AddItem(Item("Open as game machine" B_UTF8_ELLIPSIS, Action::GameCreate));
+        file->AddItem(Item("Game machines" B_UTF8_ELLIPSIS, Action::GameList));
         file->AddSeparatorItem();
         file->AddItem(Item("Settings" B_UTF8_ELLIPSIS, Action::Preferences));
         file->ItemAt(file->CountItems() - 1)->SetShortcut(',', B_COMMAND_KEY);
@@ -805,7 +847,8 @@ class MainWindow final : public BWindow
             using Action = HostMenu::Action;
             const auto action = Action(message->GetInt32("action", 0));
             int value = message->GetInt32("value", 0);
-            if (action == Action::Open || action == Action::InsertCdrom || action == Action::ChooseDriveD)
+            if (action == Action::Open || action == Action::GameCreate || action == Action::InsertCdrom ||
+                action == Action::ChooseDriveD)
             {
                 OpenPanel(action, value);
                 break;
@@ -969,7 +1012,8 @@ class MainWindow final : public BWindow
         const bool directory = action == Action::ChooseDriveD || (action == Action::InsertCdrom && folder);
         panel.reset(new BFilePanel(B_OPEN_PANEL, new BMessenger(this), nullptr, directory ? B_DIRECTORY_NODE : B_FILE_NODE,
                                    false, &chosen));
-        panel->Window()->SetTitle(action == Action::Open ? "Open program" : action == Action::ChooseDriveD ? "Folder as drive D:"
+        panel->Window()->SetTitle(action == Action::Open ? "Open program" : action == Action::GameCreate ? "Open as game machine"
+                                  : action == Action::ChooseDriveD ? "Folder as drive D:"
                                   : folder ? "Folder as CD-ROM" : "CD-ROM image");
         panel->Show();
     }

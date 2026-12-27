@@ -18,12 +18,16 @@ namespace RenkuSettings
 {
 inline HostSettings::Settings saved;
 inline std::vector<std::string> arguments;
+// Load ran: a game machine keeps its own settings.ini, which Save must not
+// write over with the Renku host's.
+inline bool loaded = false;
 inline std::vector<char *> pointers;
 
 // The options from the file, and argv with --drive and --cdrom for the
 // saved folders that the command line does not name.
 inline void Load(int &argc, char **&argv, LinuxHost::Options &options)
 {
+    loaded = true;
     if (const char *file = getenv("NEO98_SETTINGS_FILE"); file && *file) HostSettings::FileOverride() = file;
     else if (BPath path; find_directory(B_USER_SETTINGS_DIRECTORY, &path, true) == B_OK && path.Append("Neo98/settings.ini") == B_OK)
         HostSettings::FileOverride() = path.Path();
@@ -63,6 +67,7 @@ inline void Load(int &argc, char **&argv, LinuxHost::Options &options)
 }
 inline void Save(const HostMenu::State &state)
 {
+    if (!loaded) return;
     saved.scale = state.scale;
     saved.fullscreen = state.fullscreen;
     saved.online = state.online;

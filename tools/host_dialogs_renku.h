@@ -12,6 +12,7 @@
 #include <TextControl.h>
 #include <Window.h>
 #include <string>
+#include <vector>
 
 namespace HostDialogsRenku
 {
@@ -131,5 +132,45 @@ class SettingsWindow final : public BWindow
         message->FindPointer("source", (void **)&box);
         HostMenu::Post({HostMenu::Action(message->GetInt32("action", 0)), box ? int(box->Value()) : 0});
     }
+};
+// Machine > Game machines: one button for each, which starts it, as on
+// Linux; a machine that runs is shown but cannot start again.
+struct Game
+{
+    std::string name, folder;
+    bool running = false;
+};
+class GameListWindow final : public BWindow
+{
+  public:
+    explicit GameListWindow(const std::vector<Game> &games)
+        : BWindow(BRect(0, 0, 300, 100), "Game machines", B_TITLED_WINDOW,
+                  B_NOT_ZOOMABLE | B_NOT_RESIZABLE | B_AUTO_UPDATE_SIZE_LIMITS | B_CLOSE_ON_ESCAPE)
+    {
+        auto layout = BLayoutBuilder::Group<>(this, B_VERTICAL).SetInsets(B_USE_WINDOW_SPACING);
+        if (games.empty()) layout.Add(new BStringView(nullptr, "No game machines yet. Choose File, Open as game machine."));
+        for (const auto &game : games)
+        {
+            auto *message = new BMessage(Launch);
+            message->AddString("folder", game.folder.c_str());
+            auto *button = new BButton((game.name + (game.running ? " (running)" : "")).c_str(), message);
+            button->SetEnabled(!game.running);
+            button->SetExplicitMaxSize(BSize(B_SIZE_UNLIMITED, B_SIZE_UNSET));
+            layout.Add(button);
+        }
+        auto *close = new BButton("Close", new BMessage(B_QUIT_REQUESTED));
+        layout.AddGroup(B_HORIZONTAL).AddGlue().Add(close).End();
+        SetDefaultButton(close);
+        CenterOnScreen();
+    }
+    void MessageReceived(BMessage *message) override
+    {
+        if (message->what != Launch) return BWindow::MessageReceived(message);
+        HostMenu::Post({HostMenu::Action::GameLaunch, 0, message->GetString("folder", "")});
+        Quit();
+    }
+
+  private:
+    enum : uint32 { Launch = 'ngml' };
 };
 } // namespace HostDialogsRenku

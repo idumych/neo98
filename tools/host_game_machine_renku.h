@@ -7,10 +7,13 @@
 // normal one's drives, which runs one program and ends with it, as
 // neo98-host does with --exe.
 //
-// shortcut: left out for now: the File menu's "Open as game machine" and
-// the list of game machines (host_menu_renku.h), their saved states
-// (renku_app.py builds no state table), and a Renku launcher; the launcher
-// is the Linux one (a .desktop file and a link to neo98-host).
+// The File menu's "Open as game machine" and "Game machines" are in
+// tools/neo98_renku.cpp and tools/host_dialogs_renku.h.
+//
+// shortcut: left out for now: their saved states (renku_app.py builds no
+// state table), the Linux host's "Ask about game machines when opening",
+// and a Renku launcher; the launcher is the Linux one (a .desktop file and
+// a link to neo98-host).
 #pragma once
 #include "host_settings_linux.h"
 #include <cstring>
