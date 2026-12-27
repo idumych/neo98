@@ -21,7 +21,7 @@ virtual machines.
 | Clipboard | text both ways; pictures from Windows to Renku only |
 | Drag and drop from Tracker, Renku folders as drives, settings | work |
 | Setup assistant with an existing Windows 98 folder | works |
-| Installing Windows 98 from an ISO on Renku | not yet: needs Python 3, QEMU, mtools, cabextract and tesseract from HaikuPorts |
+| Installing Windows 98 from an ISO on Renku | works, with Python 3.14, QEMU, mtools, cabextract and tesseract from HaikuPorts (about 40 minutes in a KVM VM; QEMU uses NVMM where it runs, its translator otherwise) |
 | Direct3D, OpenGL and Glide through Vulkan | work with the direct engine, through the Vulkan loader: lavapipe in a VM, a GPU's driver where there is one (see [3D](#3d)) |
 | Package | `neo98-<version>-1-x86_64.hpkg`, with an icon and the Windows file types |
 
