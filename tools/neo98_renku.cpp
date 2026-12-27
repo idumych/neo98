@@ -1308,7 +1308,8 @@ class Neo98App final : public BApplication
         about->SetVersion(NEO98_VERSION);
 #endif
         // As the Linux host's (tools/host_gtk_linux.h), with the licences.
-        about->AddCopyright(2025, "Andreas Horvath and the Neo98 contributors");
+        // Not AddCopyright, which adds "All Rights Reserved" to free software.
+        about->AddText("Copyright © 2025–2026 Andreas Horvath and the Neo98 contributors.");
 #if defined(NEO98_VOS)
         about->AddDescription("Windows 98 programs on your VitruvianOS desktop.");
 #else
