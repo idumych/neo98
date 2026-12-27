@@ -4,6 +4,9 @@
 // (Buffers, neo98-kms). Both share the renderer's queue and command fence. A
 // semaphore per swapchain image stays alive until reacquire.
 #pragma once
+#if defined(__HAIKU__)
+#include "vulkan_present_renku.h"
+#else
 #include <X11/Xlib.h>
 #include <linux/dma-buf.h>
 #include <sys/ioctl.h>
@@ -11,8 +14,18 @@
 #include <vulkan/vulkan_xlib.h>
 #undef None
 #undef Status
+#endif
 namespace HostVulkan::Presentation
 {
+#if !defined(__HAIKU__)
+constexpr const char *SurfaceExtension = VK_KHR_XLIB_SURFACE_EXTENSION_NAME;
+inline VkResult MakeSurface(VkInstance instance, void *display, unsigned long window, VkSurfaceKHR *surface)
+{
+    VkXlibSurfaceCreateInfoKHR info{VK_STRUCTURE_TYPE_XLIB_SURFACE_CREATE_INFO_KHR};
+    info.dpy = static_cast<Display *>(display); info.window = window;
+    return vkCreateXlibSurfaceKHR(instance, &info, nullptr, surface);
+}
+#endif
 // The pass that draws the guest's picture into an image of the screen.
 class Painter
 {
@@ -240,9 +253,7 @@ class Desktop final : public Painter
     bool Open(VkInstance inst, VkPhysicalDevice phys, VkDevice dev, VkQueue q, unsigned fam, void *display, unsigned long window)
     {
         instance = inst; physical = phys; device = dev; queue = q; family = fam;
-        VkXlibSurfaceCreateInfoKHR info{VK_STRUCTURE_TYPE_XLIB_SURFACE_CREATE_INFO_KHR};
-        info.dpy = static_cast<Display *>(display); info.window = window;
-        if (!Good(vkCreateXlibSurfaceKHR(instance, &info, nullptr, &surface), "surface")) return false;
+        if (!Good(MakeSurface(instance, display, window, &surface), "surface")) return false;
         VkBool32 supported = VK_FALSE;
         if (!Good(vkGetPhysicalDeviceSurfaceSupportKHR(physical, family, surface, &supported), "queue") || !supported) return false;
         if (!MakeLayout()) return false;

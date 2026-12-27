@@ -9,6 +9,11 @@ Gpu::Backend *Install();
 // Optional desktop presentation on the SDL X11 child. Other hosts and native
 // Wayland keep their existing presentation path. Detach before destroying it.
 bool AttachX11(void *display, unsigned long window);
+#if defined(__HAIKU__)
+// Renku OS: the same on the host's BView, through VK_RENKU_surface
+// (tools/vulkan_present_renku.h takes the view where X11 has its display).
+inline bool AttachView(void *view) { return AttachX11(view, 0); }
+#endif
 // The same for a host that owns the screen: buffers of the screen's size, in
 // one of the layouts (DRM format modifiers) its display engine shows.
 struct ScreenBuffer

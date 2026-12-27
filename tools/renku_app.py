@@ -43,6 +43,12 @@ PACKAGES = {
     'unicorn': ('unicorn-2.1.2-1-x86_64.hpkg', 'e15782bc448e083c3186b94d1a08860f0eeff4ff74e7aa25868e0b75bebd85f2'),
     'libiconv': ('libiconv-1.19.1-1-x86_64.hpkg', 'fa6d2579698403dd28d334df4665b490a0e1af63239cb0e499ac82b7eb789b4c'),
     'libiconv_devel': ('libiconv_devel-1.19.1-1-x86_64.hpkg', 'e1e4ffce46e23b04bf2c1645da3907203152ab3b0d585814dd2a9afc4351569e'),
+    # Vulkan (direct builds only): headers, and libvulkan.so.1 to link against.
+    # At run time the 3D needs a loader and a driver with VK_RENKU_surface for
+    # the picture (RenkuOSPorts' vulkan_loader and mesa_lavapipe); without the
+    # surface it still renders, and reads the picture back.
+    'vulkan_headers': ('vulkan_headers-1.4.367-1-any.hpkg', '25a00972b4efb7f64bb35cd3f24ab17fdd4fa3be329b29f983a5a168a402b860'),
+    'vulkan_loader': ('vulkan_loader-1.4.367-1-x86_64.hpkg', '99cf3507de32353752a2afad5b8a4cc23319eac028c7ee39867baeb7d4233df1'),
 }
 # GCC, unlike the clang of the other builds: -std=c++17 hides the BSD and GNU
 # parts of Haiku's headers that clang on glibc shows (getifaddrs,
@@ -71,6 +77,21 @@ def package(name):
     folder.mkdir()
     subprocess.run(['package', 'extract', '-C', str(folder), str(archive)], check=True)
     return folder
+
+
+def vulkan_objects(flags):
+    """The renderer of the Linux hosts (tools/host_vulkan.cpp) and its shader
+    translator, as native_app.vulkan_objects compiles them, with the shaders
+    of tools/build_vulkan_shaders.py (the build machine's glslangValidator)."""
+    from build_vulkan_shaders import generate
+    generate()
+    headers = package('vulkan_headers') / 'develop/headers'
+    return compile_objects([(ROOT / 'tools/host_vulkan.cpp', 'host_vulkan'), (ROOT / 'tools/vulkan_program.cpp', 'vulkan_program'),
+                            (ROOT / 'src/d3d_shader_msl.cpp', 'd3d_shader_msl')], [*flags, '-idirafter', str(headers)])
+
+
+def vulkan_library():
+    return str(package('vulkan_loader') / 'lib/libvulkan.so.1')
 
 
 def toolchain():
@@ -179,6 +200,11 @@ def build_cli(host=False):
     package('libiconv')
     flags = [*FLAGS, '-idirafter', str(iconv / 'develop/headers'), *(['-DNEO98_NO_UNICORN'] if direct else [])]
     main, name = ('neo98_renku', 'neo98-host') if host else ('neo98_cli', 'neo98-cli')
+    # Vulkan 3D only with the direct engine: shaderc (Apache-2.0), which the
+    # renderer loads, may not join GPL-2.0-only Unicorn, as on Linux.
+    vulkan = host and direct and os.environ.get('NEO98_WITH_VULKAN', '1') == '1'
+    if vulkan:
+        flags.append('-DNEO98_WITH_VULKAN')
     if host:
         # The DOS machine (tools/linux_session.h's RefreshDos), with its core beside the host.
         from build_dosbox_pure import state_identity
@@ -192,6 +218,9 @@ def build_cli(host=False):
     libraries = [str(DEPS / 'libiconv/lib/libiconv.so.2'), '-lnetwork', '-lbsd']
     if host:
         libraries += ['-lbe', '-lmedia', '-ltracker']
+    if vulkan:
+        objects += vulkan_objects(flags)
+        libraries.append(vulkan_library())
     if not direct:
         libraries.insert(0, str(package('unicorn') / 'lib/libunicorn.so.2'))
     return link(name, [*objects, *runtime_objects(direct)], libraries)
@@ -224,19 +253,32 @@ TESTS = {
     'test_host_keymap': ['dir'],
     'test_host_volume_names': ['dir'],
     'test_host_volume_outside': ['dir'],
+    # Vulkan, with the build's driver (lavapipe in the test VMs); no window but the last.
+    'test_vulkan': ['vulkan'],
+    'test_dos_voodoo_vulkan': ['vulkan', 'src/dos_voodoo.cpp'],
+    'test_d3d_shader_msl': ['vulkan'],
+    'test_vulkan_present_renku': ['vulkan'],
 }
 
 
 def build_test(name):
     flags = [f for f in FLAGS if not f.startswith('-std=')] + ['-std=c++20', '-O1', '-UNDEBUG', '-I', str(ROOT / 'tools')]
     parts = TESTS[name]
-    sources = [s for s in parts if s not in ('cpu', 'dir')] + (CPU if 'cpu' in parts else [])
+    sources = [s for s in parts if s not in ('cpu', 'dir', 'vulkan')] + (CPU if 'cpu' in parts else [])
+    libraries = []
+    if 'vulkan' in parts:
+        flags += ['-DNEO98_WITH_VULKAN', '-DNEO98_SHADER_VULKAN', '-idirafter', str(package('vulkan_headers') / 'develop/headers')]
     objects = compile_objects([(ROOT / 'tools' / f'{name}.cpp', name)] +
                               [(ROOT / s, Path(s).name) for s in sources], flags)
+    if 'vulkan' in parts:
+        objects += vulkan_objects(FLAGS)
+        libraries += [vulkan_library(), '-lbe']
     if 'cpu' in parts:
         from unicorn_dependencies import ensure
         ensure('unicorn')
-    return link(name, objects, [str(package('unicorn') / 'lib/libunicorn.so.2')] if 'cpu' in parts else [])
+    if 'cpu' in parts:
+        libraries.append(str(package('unicorn') / 'lib/libunicorn.so.2'))
+    return link(name, objects, libraries)
 
 
 RUNNER = r'''#!/bin/sh

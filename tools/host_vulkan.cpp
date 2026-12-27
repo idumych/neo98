@@ -1171,9 +1171,9 @@ class Vulkan final : public Gpu::Backend
         auto extension = [&](const char *name) { return std::any_of(available.begin(), available.end(),
             [&](auto &e) { return !strcmp(e.extensionName, name); }); };
         std::vector<const char *> extensions;
-        if (extension(VK_KHR_SURFACE_EXTENSION_NAME) && extension(VK_KHR_XLIB_SURFACE_EXTENSION_NAME))
+        if (extension(VK_KHR_SURFACE_EXTENSION_NAME) && extension(Presentation::SurfaceExtension))
         {
-            extensions = {VK_KHR_SURFACE_EXTENSION_NAME, VK_KHR_XLIB_SURFACE_EXTENSION_NAME};
+            extensions = {VK_KHR_SURFACE_EXTENSION_NAME, Presentation::SurfaceExtension};
             presentation_support = true;
         }
         buffer_support = std::all_of(std::begin(Presentation::Buffers::InstanceExtensions), std::end(Presentation::Buffers::InstanceExtensions), extension);

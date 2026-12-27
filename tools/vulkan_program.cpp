@@ -58,6 +58,11 @@ struct Compiler
         }
 #endif
         library = dlopen(path ? path : "libshaderc.so.1", RTLD_NOW | RTLD_LOCAL);
+#if defined(__HAIKU__)
+        // Renku OS: HaikuPorts' shaderc package (pkgman install shaderc).
+        if (!library && !path)
+            library = dlopen("libshaderc_shared.so.1", RTLD_NOW | RTLD_LOCAL);
+#endif
         if (!library && !path)
             library =
                 dlopen("build/toolchain/usr/lib/x86_64-linux-gnu/libshaderc.so.1", RTLD_NOW | RTLD_LOCAL);
