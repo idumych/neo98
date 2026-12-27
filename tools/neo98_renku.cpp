@@ -57,6 +57,7 @@ enum : uint32
     ChooseMachine = 'ncho',
     MenuState = 'nmst',    // what the menu shows (SendState)
     MachineEnded = 'nend',
+    BringToFront = 'nfrt',
 };
 
 // What the window's thread hands to the machine's.
@@ -349,6 +350,7 @@ int32 RunMachine(void *data)
         return true;
     };
     clipboard.Install();
+    auto next_handoff = std::chrono::steady_clock::now();
     while (running && !session.Finished())
     {
         std::deque<Input> input;
@@ -537,6 +539,20 @@ int32 RunMachine(void *data)
         }
         if (menu_changed) SendState(arguments.window, menu);
         clipboard.Pump();
+        // What a second start on the same drive C: handed over
+        // (tools/host_single.h), as on Linux.
+        if (const auto now = std::chrono::steady_clock::now(); now >= next_handoff)
+        {
+            std::vector<std::string> handed;
+            HostSingle::Take(handed);
+            for (const auto &line : handed)
+            {
+                BMessage front(BringToFront);
+                arguments.window.SendMessage(&front);
+                if (!line.compare(0, 5, "open ")) HostMenu::Post({HostMenu::Action::Open, 0, line.substr(5)});
+            }
+            next_handoff = now + std::chrono::milliseconds(200);
+        }
         // Windows draws its pointer into its screen while the host's is hidden
         // over it (GuestView), as on Linux; off by default in User.
         User::ShowPointer(shared.pointer_in_guest && !last_console);
@@ -820,6 +836,7 @@ class MainWindow final : public BWindow
             if (choosing_machine) { choosing_machine = false; Failed(failed_text); }
             break;
         case MachineEnded: be_app->PostMessage(B_QUIT_REQUESTED); break;
+        case BringToFront: Activate(); break;
         default: BWindow::MessageReceived(message);
         }
     }

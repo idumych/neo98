@@ -22,6 +22,9 @@
 #ifdef NEO98_WITH_DOSBOX
 #include "host_dos_vm.h"
 #endif
+#if defined(__HAIKU__)
+#include <image.h>
+#endif
 #include <chrono>
 #include <csignal>
 #include <memory>
@@ -265,8 +268,17 @@ class Session
                 if (lock == HostSingle::Result::Running && allow_forward && options.command.empty())
                 {
                     char process[64], executable[PATH_MAX] = {}, own[PATH_MAX] = {};
+#if defined(__HAIKU__)
+                    // Renku OS has no procfs: the owner's program is its team's app image.
+                    (void)process;
+                    ssize_t count = -1;
+                    image_info image;
+                    for (int32 cookie = 0; get_next_image_info(team_id(owner), &cookie, &image) == B_OK;)
+                        if (image.type == B_APP_IMAGE) { count = ssize_t(strlcpy(executable, image.name, sizeof executable)); break; }
+#else
                     snprintf(process, sizeof process, "/proc/%ld/exe", owner);
                     const ssize_t count = readlink(process, executable, sizeof executable - 1);
+#endif
                     // A package update can replace the executable while its
                     // machine is running. procfs then appends " (deleted)" to
                     // the old image's path; it is still our handoff peer.
