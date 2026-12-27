@@ -6,9 +6,10 @@
 // else, a folder off a PC, a ZIP or an ISO, goes to tools/linux_setup.py as
 // on Linux, with the product key on its standard input; an ISO installs in
 // QEMU (tools/setup_win98.py).
-// shortcut: Renku OS's repositories have no Python 3, QEMU, mtools,
-// cabextract or tesseract yet; without python3 the assistant says what is
-// missing instead of running setup. No live picture of Windows Setup.
+// Python 3, QEMU, mtools, cabextract and tesseract come from HaikuPorts;
+// without python3 the assistant says what to install instead of running
+// setup, and setup_win98.py names the other tools it misses.
+// shortcut: no live picture of Windows Setup.
 #pragma once
 #include "host_settings.h"
 #include <Application.h>
@@ -180,11 +181,11 @@ class Window final : public BWindow
         if (python.empty())
         {
             Append(std::filesystem::is_directory(from)
-                       ? "Importing a Windows folder of a PC needs Python 3, which this Renku OS does not have. "
-                         "Import it with Neo98 on Linux or a Mac and choose the folder that makes here.\n"
-                       : "Installing Windows 98 from an ISO needs Python 3, QEMU, mtools, cabextract and tesseract, "
-                         "which this Renku OS does not have. Install it with Neo98 on Linux or a Mac and choose the "
-                         "folder that makes here.\n");
+                       ? "Importing a Windows folder of a PC needs Python 3. Install it in Terminal with "
+                         "\"pkgman install python3.14\" and click Start again.\n"
+                       : "Installing Windows 98 from an ISO needs Python 3, QEMU, mtools, cabextract and tesseract. "
+                         "Install them in Terminal with \"pkgman install python3.14 qemu mtools cabextract tesseract "
+                         "tesseract_data_eng\" and click Start again.\n");
             return;
         }
         Run(from, to, python);

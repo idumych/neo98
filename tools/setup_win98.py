@@ -59,7 +59,8 @@ def require_commands():
     use_toolkit()
     missing = [name for name in TOOLS if not shutil.which(name)]
     if missing:
-        install = "sudo apt install qemu-system-x86 mtools cabextract tesseract-ocr" if sys.platform.startswith("linux") else BREW_LINE
+        install = ("sudo apt install qemu-system-x86 mtools cabextract tesseract-ocr" if sys.platform.startswith("linux")
+                   else PKGMAN_LINE if sys.platform.startswith("haiku") else BREW_LINE)
         raise RuntimeError("Missing " + ", ".join(missing) + ". Install: " + install)
 
 
@@ -329,9 +330,33 @@ RUNDLL32.EXE USER.EXE,ExitWindows
 '''), "::/Neo98/FINISH.BAT", scratch)
 
 
+accel_choice = None
+
+
+def accelerator():
+    """Renku OS's NVMM where its device is there and QEMU was built with it;
+    elsewhere, or once NVMM stalled, QEMU's own translator."""
+    global accel_choice
+    if accel_choice is None:
+        accel_choice = _accelerator()
+    return accel_choice
+
+
+def _accelerator():
+    if sys.platform.startswith("haiku") and os.path.exists("/dev/misc/nvmm"):
+        try:
+            accels = subprocess.run(("qemu-system-i386", "-accel", "help"), capture_output=True, text=True,
+                                    stdin=subprocess.DEVNULL, timeout=20).stdout.split()
+        except (OSError, subprocess.TimeoutExpired):
+            accels = []
+        if "nvmm" in accels:
+            return "nvmm"
+    return "tcg"
+
+
 def qemu_args(iso, disk, floppy, serial, monitor):
     firmware = toolkit() / "share/qemu" if toolkit() else None
-    args = ["qemu-system-i386", *(["-L", str(firmware)] if firmware and firmware.is_dir() else []), "-M", "pc", "-accel", "tcg", "-cpu", "pentium2",
+    args = ["qemu-system-i386", *(["-L", str(firmware)] if firmware and firmware.is_dir() else []), "-M", "pc", "-accel", accelerator(), "-cpu", "pentium2",
             "-m", "128", "-smp", "1", "-vga", "cirrus", "-nic", "none",
             "-display", "none", "-no-reboot", "-serial", f"file:{serial}",
             "-monitor", f"unix:{monitor},server=on,wait=off",
@@ -412,6 +437,53 @@ class OCRProcesses:
                 self.process.kill()
 
 
+def legacy_ocr():
+    """Whether tesseract is 3.x (HaikuPorts' on Renku OS): no LSTM engine, so
+    it reads Setup's 640x480 screen only at twice the size, and with slips
+    ("user lnlormation") that need a loose match (seen)."""
+    global legacy_ocr_answer
+    if legacy_ocr_answer is None:
+        try:
+            version = subprocess.run(("tesseract", "--version"), capture_output=True, text=True,
+                                     stdin=subprocess.DEVNULL, timeout=20)
+            legacy_ocr_answer = (version.stdout + version.stderr).lower().startswith("tesseract 3.")
+        except (OSError, subprocess.TimeoutExpired):
+            legacy_ocr_answer = False
+    return legacy_ocr_answer
+
+
+legacy_ocr_answer = None
+
+
+def enlarge(screen):
+    """The PPM screen at twice its size, each pixel four times."""
+    data = screen.read_bytes()
+    match = re.match(rb"P6\s+(\d+)\s+(\d+)\s+255\s", data)
+    if not match:
+        return
+    width, height = map(int, match.groups())
+    pixels = data[match.end():]
+    stride = width * 3
+    rows = []
+    for y in range(height):
+        row = pixels[y * stride:(y + 1) * stride]
+        wide = b"".join(row[x:x + 3] * 2 for x in range(0, stride, 3))
+        rows += (wide, wide)
+    screen.write_bytes(b"P6\n%d %d\n255\n" % (width * 2, height * 2) + b"".join(rows))
+
+
+def seen(title, visible):
+    """Whether OCR text shows `title`; with tesseract 3, also nearly."""
+    if title in visible:
+        return True
+    if not legacy_ocr():
+        return False
+    import difflib
+    words, count = visible.split(), len(title.split())
+    return any(difflib.SequenceMatcher(None, title, " ".join(words[i:i + count])).ratio() >= 0.85
+               for i in range(len(words) - count + 1))
+
+
 def screen_text(monitor, screen, ocr_processes=None):
     if isinstance(monitor, SetupPreview):
         return monitor.text()
@@ -421,6 +493,8 @@ def screen_text(monitor, screen, ocr_processes=None):
             capture_screen(monitor, screen)
         if not screen.is_file():
             return ""
+        if legacy_ocr():
+            enlarge(screen)
         reads = []
         ocr_processes = ocr_processes or OCRProcesses()
         for options in ((), ("--psm", "6")):
@@ -550,7 +624,7 @@ def handle_setup_dialog(monitor, screen, handled):
                           "Check it and click Install again.")
     dialogs = LANGUAGES[language]["dialogs"]
     for title, keys, label in dialogs:
-        if title not in visible:
+        if not seen(title, visible):
             continue
         if title in handled:
             last, attempts = handled[title]
@@ -578,9 +652,15 @@ def _run_setup(iso, disk, floppy, work, timeout, resume, live, bootstrap=False):
     seen = (set(MILESTONES) - {"NEO98_SETUP_COMPLETE"}) if resume else set()
     next_screen_check = 10
     completed_at = None
-    for boot in range(8):
+    global accel_choice
+    boot = -1
+    while boot < 7:
+        boot += 1
         live.reset()
         handled_dialogs = {}
+        # NVMM under nested virtualisation can start a PC that never runs:
+        # the screen stays as QEMU drew it. Nothing reached the disk then.
+        first_screen, moved, stalled = None, False, False
         if time.monotonic() - started >= timeout:
             raise RuntimeError(f"Windows Setup timed out after {timeout}s; see {serial}")
         # QEMU can stop delivering interrupts after a Win98 soft reboot.
@@ -589,6 +669,7 @@ def _run_setup(iso, disk, floppy, work, timeout, resume, live, bootstrap=False):
         serial.unlink(missing_ok=True)
         monitor.unlink(missing_ok=True)
         boot_floppy = floppy if boot == 0 and not resume else None
+        boot_started = time.monotonic()
         with qemu_log.open("ab") as log:
             process = subprocess.Popen(qemu_args(iso, disk, boot_floppy, serial, monitor),
                                        stdout=log, stderr=subprocess.STDOUT)
@@ -613,14 +694,24 @@ def _run_setup(iso, disk, floppy, work, timeout, resume, live, bootstrap=False):
                         read_serial()
                         break
                     live.frame()
+                    if accelerator() == "nvmm" and not moved:
+                        shown = live.screen.read_bytes() if live.screen.is_file() else None
+                        first_screen = first_screen or shown
+                        moved = bool(shown) and shown != first_screen
+                        if not moved and time.monotonic() - boot_started > 60:
+                            stalled = True
+                            break
                     elapsed = time.monotonic() - started
                     if "NEO98_SETUP_START" in seen and elapsed >= next_screen_check:
                         handle_setup_dialog(monitor, screen, handled_dialogs)
                         next_screen_check = elapsed + 0.5
                     if elapsed >= next_report and "NEO98_SETUP_START" in seen:
                         allocated = disk.stat().st_blocks * SECTOR // (1024 * 1024)
-                        print(f"setup: {int(elapsed // 60)} min elapsed, {allocated} MiB written to disk",
-                              flush=True)
+                        # A file system without sparse files (BFS of Renku OS)
+                        # has the whole disk allocated from the start.
+                        written = (f", {allocated} MiB written to disk"
+                                   if allocated < DISK_BYTES // (1024 * 1024) else "")
+                        print(f"setup: {int(elapsed // 60)} min elapsed{written}", flush=True)
                         next_report += 60
                     if "NEO98_DOS_BOOT" not in seen and elapsed > 180:
                         raise RuntimeError(f"DOS did not boot; see {qemu_log}")
@@ -658,6 +749,11 @@ def _run_setup(iso, disk, floppy, work, timeout, resume, live, bootstrap=False):
                         process.kill()
                         process.wait(timeout=1)
                     monitor.unlink(missing_ok=True)
+        if stalled:
+            print("setup: NVMM did not run the PC; using QEMU's translator", flush=True)
+            accel_choice = "tcg"
+            boot -= 1
+            continue
         if "NEO98_SETUP_COMPLETE" in seen:
             break
         bootstrap_reboot = bootstrap and boot == 0 and "NEO98_SYS_OK" in seen
@@ -1033,6 +1129,8 @@ def use_toolkit():
         os.environ["TESSDATA_PREFIX"] = str(kit / "share/tessdata")
 TOOLS = ("qemu-system-i386", "mformat", "mcopy", "mdel", "mmd", "mdir", "cabextract", "tesseract")
 BREW_LINE = "brew install qemu mtools cabextract tesseract"
+# Renku OS: HaikuPorts' packages.
+PKGMAN_LINE = "pkgman install qemu mtools cabextract tesseract tesseract_data_eng"
 
 
 def preserve_failure_logs(work):
