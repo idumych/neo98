@@ -16,6 +16,7 @@
 #include "guest_screen_scale.h"
 #include "host_audio_renku.h"
 #include "host_input_renku.h"
+#include "host_dialogs_renku.h"
 #include "host_menu_renku.h"
 #include "linux_session.h"
 #include "host_cd_image.h"
@@ -53,7 +54,7 @@ enum : uint32
     PanelChoice = 'npnl',  // refs of a file panel, "action"
     MachineFolder = 'nmch', // refs of the folder of Windows 98
     ChooseMachine = 'ncho',
-    PauseShown = 'npau',   // "paused"
+    MenuState = 'nmst',    // what the menu shows (SendState)
     MachineEnded = 'nend',
 };
 
@@ -71,6 +72,7 @@ struct Shared
     int width = 0, height = 0;
     std::atomic<bool> frame_pending{false}, machine_running{false};
     std::atomic<bool> pointer_in_guest{false}; // the pointer is over the guest's screen
+    std::atomic<bool> focused{true};           // the window has the keyboard
 } shared;
 void Queue(Input input)
 {
@@ -176,6 +178,24 @@ struct Arguments
     std::vector<std::string> restart_arguments;
 };
 
+// What the menu bar and the settings show, from the machine's thread to the
+// window's: HostMenu::State, as far as this host has it.
+void SendState(const BMessenger &window, const HostMenu::State &menu)
+{
+    BMessage state(MenuState);
+    state.AddBool("paused", menu.paused);
+    state.AddBool("pause_unfocused", menu.pause_unfocused);
+    state.AddBool("wheel_focus", menu.wheel_focus);
+    state.AddBool("online", menu.online);
+    state.AddBool("listen_any", menu.net_listen.compare(0, 4, "127.") != 0);
+    state.AddBool("fullscreen", menu.fullscreen);
+    state.AddInt32("scale", menu.scale);
+    state.AddString("cdrom", menu.cdrom.c_str());
+    state.AddString("drive_d", menu.drive_d.c_str());
+    for (const auto &port : menu.com) state.AddString("com", port.c_str());
+    window.SendMessage(&state);
+}
+
 // The machine: the session of tools/linux_session.h and the loop of
 // tools/neo98_linux.cpp, without what this host leaves out.
 int32 RunMachine(void *data)
@@ -231,18 +251,36 @@ int32 RunMachine(void *data)
     const unsigned language = HostKeymap::Language();
     std::map<unsigned, UsbKeys::Key> held; // by USB usage
     unsigned buttons = 0;
-    bool running = true, reboot = false, exitwindows = false, paused = false;
+    bool running = true, reboot = false, exitwindows = false, paused = false, auto_paused = false;
+    // The menu's state, as tools/neo98_linux.cpp keeps it.
+    HostMenu::State menu;
+    menu.scale = int(options.scale == 2 ? 2 : 1);
+    menu.fullscreen = options.fullscreen;
+    menu.online = !options.offline;
+    menu.net_listen = session.network.ListenPolicy();
+    menu.pause_unfocused = options.pause_unfocused;
+    menu.wheel_focus = options.wheel_focus;
+    User::SetWheelToPointer(!menu.wheel_focus);
+    for (unsigned port = 0; port < 4; ++port)
+        if (const char *value = getenv(("NEO98_COM" + std::to_string(port + 1)).c_str())) menu.com[port] = value;
+    for (int i = 1; i + 1 < arguments.argc; ++i)
+    {
+        const std::string value = arguments.argv[i + 1];
+        if (value.size() < 3 || value[1] != '=') continue;
+        if (!strcmp(arguments.argv[i], "--cdrom")) menu.cdrom = value.substr(2);
+        else if (!strcmp(arguments.argv[i], "--drive") && HostVolume::Fold(value[0]) == 'D') menu.drive_d = value.substr(2);
+    }
+    SendState(arguments.window, menu);
     unsigned long long last_hash = 0, last_serial = ~0ull;
     const void *last_console = nullptr;
     int last_width = 0, last_height = 0;
     auto last_present = std::chrono::steady_clock::now();
-    const auto pause = [&](bool value) {
+    const auto pause = [&](bool value, const char *why = "the host") {
         if (paused == value) return;
         paused = value;
         X86::Application::PauseMachine(value);
-        BMessage shown(PauseShown);
-        shown.AddBool("paused", value);
-        arguments.window.SendMessage(&shown);
+        printf("NEO98 HOST pause %s (%s)\n", value ? "on" : "off", why);
+        fflush(stdout);
     };
     const auto release = [&] {
         for (const auto &key : held) session.app->RawKey(key.second.vk, 0, false, key.second.scan, key.second.extended);
@@ -307,16 +345,72 @@ int32 RunMachine(void *data)
                 session.app->MouseWheel(event.a);
         }
         HostMenu::Request request;
+        bool menu_changed = false;
         while (HostMenu::Next(request))
         {
             using Action = HostMenu::Action;
+            menu_changed = true;
             if (request.action == Action::Quit) running = false;
             else if (request.action == Action::Reboot) { reboot = true; running = false; }
-            else if (request.action == Action::Pause) pause(!paused);
+            else if (request.action == Action::Pause) menu.paused = !menu.paused;
+            else if (request.action == Action::PauseUnfocused) menu.pause_unfocused = !menu.pause_unfocused;
+            else if (request.action == Action::WheelFocus)
+            {
+                menu.wheel_focus = !menu.wheel_focus;
+                User::SetWheelToPointer(!menu.wheel_focus);
+            }
+            else if (request.action == Action::Fullscreen) menu.fullscreen = !menu.fullscreen;
+            else if (request.action == Action::Scale) menu.scale = request.value == 2 ? 2 : 1;
+            else if (request.action == Action::Network)
+            {
+                menu.online = request.value;
+                session.network.SetOnline(menu.online);
+            }
+            else if (request.action == Action::NetworkListen)
+            {
+                session.network.SetListen(request.value ? "any" : "127.0.0.1");
+                menu.net_listen = session.network.ListenPolicy();
+            }
+            else if (request.action == Action::ComPort)
+            {
+                // As on Linux: the serial provider opens the endpoint the
+                // next time Windows opens the port.
+                const std::string name = "NEO98_COM" + std::to_string(request.value);
+                if (request.path.empty()) unsetenv(name.c_str());
+                else setenv(name.c_str(), request.path.c_str(), 1);
+                menu.com[request.value - 1] = request.path;
+            }
+            else if (request.action == Action::Edit)
+            {
+                // Cut, Copy and Paste are Ctrl+X, C and V for the program in front.
+                X86::Application::HostActivation(true);
+                session.app->Key(unsigned(request.value), 0, false, true);
+                session.app->KeyUp(unsigned(request.value));
+                session.app->KeyboardModifiers(0);
+            }
+            else if (request.action == Action::StartMenu)
+            {
+                // A click on the Start button, where the taskbar is.
+                X86::Application::HostActivation(true);
+                Gdi::RECT bar = {};
+                if (const unsigned tray = User::FindWindow("Shell_TrayWnd", nullptr); tray && User::GetWindowRect(tray, &bar))
+                {
+                    session.app->MouseButtons(std::max(0, bar.left) + 20, std::max(0, bar.top) + 14, 1);
+                    session.app->MouseButtons(std::max(0, bar.left) + 20, std::max(0, bar.top) + 14, 0);
+                }
+            }
             else if (request.action == Action::CtrlAltDelete) X86::Application::RequestCtrlAltDelete();
             else if (request.action == Action::Report) session.Report("host-request");
             else if (request.action == Action::Open)
             {
+                // A disc image is put into the CD-ROM drive, as on Linux.
+                const auto dot = request.path.rfind('.');
+                const std::string extension = dot == std::string::npos ? "" : request.path.substr(dot);
+                if (!strcasecmp(extension.c_str(), ".iso") || !strcasecmp(extension.c_str(), ".cue"))
+                {
+                    HostMenu::Post({Action::InsertCdrom, 0, request.path});
+                    continue;
+                }
                 std::string guest;
                 if (map_host_file(request.path, guest)) X86::Application::RequestOpen(guest.c_str());
                 else HostMenu::Notice("Open program", "Neo98 could not reach the file from Windows.", B_WARNING_ALERT);
@@ -333,8 +427,13 @@ int32 RunMachine(void *data)
                 CdAudio::Insert('D', nullptr);
                 Volume::Mount('D', drive.get(), Volume::Fixed, true);
                 drives.push_back(std::move(drive));
-                roots['D'] = added_drive_d = request.path;
-                if (cdrom_letter == 'D') { cdrom_letter = 0; changed_cdroms['D'].clear(); }
+                roots['D'] = menu.drive_d = added_drive_d = request.path;
+                if (cdrom_letter == 'D')
+                {
+                    cdrom_letter = 0;
+                    menu.cdrom.clear();
+                    changed_cdroms['D'].clear();
+                }
                 session.app->ChangeMedium('D');
             }
             else if (request.action == Action::InsertCdrom)
@@ -371,7 +470,7 @@ int32 RunMachine(void *data)
                     continue;
                 }
                 cdrom_letter = letter;
-                changed_cdroms[letter] = request.path;
+                menu.cdrom = changed_cdroms[letter] = request.path;
                 session.app->ChangeMedium(letter);
             }
             else if (request.action == Action::EjectCdrom && cdrom_letter)
@@ -383,9 +482,18 @@ int32 RunMachine(void *data)
                 cd.reset();
                 roots.erase(cdrom_letter);
                 changed_cdroms[cdrom_letter].clear();
+                menu.cdrom.clear();
                 cdrom_letter = 0;
             }
         }
+        // Machine > Pause, and Pause when focus is lost, as on Linux.
+        auto_paused = menu.pause_unfocused && !shared.focused;
+        if (paused != (menu.paused || auto_paused))
+        {
+            pause(menu.paused || auto_paused, menu.paused ? "menu" : auto_paused ? "NEO98 lost the focus" : "NEO98 has the focus again");
+            menu_changed = true;
+        }
+        if (menu_changed) SendState(arguments.window, menu);
         // Windows draws its pointer into its screen while the host's is hidden
         // over it (GuestView), as on Linux; off by default in User.
         User::ShowPointer(shared.pointer_in_guest && !last_console);
@@ -451,6 +559,10 @@ int32 RunMachine(void *data)
         if (!added_drive_d.empty()) again.insert(again.end(), {"--drive", "D=" + added_drive_d});
         for (const auto &medium : changed_cdroms)
             if (!medium.second.empty()) again.insert(again.end(), {"--cdrom", std::string(1, medium.first) + "=" + medium.second});
+        // What the menu changed, as on Linux.
+        again.insert(again.end(), {menu.fullscreen ? "--fullscreen" : "--no-fullscreen", menu.online ? "--online" : "--offline",
+                                   "--net-listen", menu.net_listen, menu.pause_unfocused ? "--pause-unfocused" : "--no-pause-unfocused",
+                                   menu.wheel_focus ? "--wheel-focus" : "--wheel-pointer", "--scale", std::to_string(menu.scale)});
         arguments.restart = true;
     }
     session.Stop();
@@ -520,27 +632,61 @@ class MainWindow final : public BWindow
         : BWindow(BRect(0, 0, 639, 479), "Neo98", B_TITLED_WINDOW, B_NOT_RESIZABLE | B_NOT_ZOOMABLE | B_ASYNCHRONOUS_CONTROLS),
           arguments(arguments)
     {
-        // Command (Alt) belongs to Windows here; only Quit keeps its key.
+        // Command (Alt) belongs to Windows here: of the system's shortcuts only
+        // Quit stays, and the menu's own few (DispatchMessage).
         for (const char key : {'W', 'X', 'C', 'V', 'A'}) RemoveShortcut(key, B_COMMAND_KEY);
-        auto *bar = new BMenuBar(BRect(0, 0, 0, 0), "menu bar");
+        using Action = HostMenu::Action;
+        bar = new BMenuBar(BRect(0, 0, 0, 0), "menu bar");
         auto *file = new BMenu("File");
-        file->AddItem(Item("Open program" B_UTF8_ELLIPSIS, HostMenu::Action::Open));
+        file->AddItem(Item("Open program" B_UTF8_ELLIPSIS, Action::Open));
         file->AddSeparatorItem();
         file->AddItem(new BMenuItem("Quit", new BMessage(B_QUIT_REQUESTED), 'Q'));
         bar->AddItem(file);
+        // Cut, Copy and Paste of the program in front, as on Linux; their keys
+        // are Windows' own Ctrl+X, C and V.
+        auto *edit = new BMenu("Edit");
+        edit->AddItem(Item("Cut", Action::Edit, 'X'));
+        edit->AddItem(Item("Copy", Action::Edit, 'C'));
+        edit->AddItem(Item("Paste", Action::Edit, 'V'));
+        bar->AddItem(edit);
         auto *machine = new BMenu("Machine");
-        machine->AddItem(Item("Send Ctrl+Alt+Delete", HostMenu::Action::CtrlAltDelete));
-        machine->AddItem(pause_item = Item("Pause", HostMenu::Action::Pause));
+        machine->AddItem(pause_item = Item("Pause", Action::Pause));
+        pause_item->SetShortcut('P', B_COMMAND_KEY | B_SHIFT_KEY);
+        machine->AddItem(pause_unfocused_item = Item("Pause when focus is lost", Action::PauseUnfocused));
         machine->AddSeparatorItem();
-        machine->AddItem(Item("Restart", HostMenu::Action::Reboot));
-        machine->AddItem(Item("Write crash report", HostMenu::Action::Report));
+        machine->AddItem(Item("Restart", Action::Reboot));
+        machine->AddItem(Item("Send Ctrl+Alt+Delete", Action::CtrlAltDelete));
+        machine->AddItem(wheel_focus_item = Item("Mouse wheel follows focus", Action::WheelFocus));
+        machine->AddSeparatorItem();
+        machine->AddItem(Item("Write crash report", Action::Report));
         bar->AddItem(machine);
+        auto *view_menu = new BMenu("View");
+        view_menu->AddItem(fullscreen_item = Item("Fullscreen", Action::Fullscreen));
+        fullscreen_item->SetShortcut('F', B_COMMAND_KEY | B_SHIFT_KEY);
+        view_menu->AddSeparatorItem();
+        view_menu->AddItem(scale_items[0] = Item("Scale 1×", Action::Scale, 1));
+        view_menu->AddItem(scale_items[1] = Item("Scale 2×", Action::Scale, 2));
+        bar->AddItem(view_menu);
         auto *drives = new BMenu("Drives");
-        drives->AddItem(Item("Mount ISO or folder as CD-ROM" B_UTF8_ELLIPSIS, HostMenu::Action::InsertCdrom));
-        drives->AddItem(Item("Eject CD-ROM", HostMenu::Action::EjectCdrom));
+        drives->AddItem(Item("Folder as drive D:" B_UTF8_ELLIPSIS, Action::ChooseDriveD));
+        drives->AddItem(Item("CD-ROM image" B_UTF8_ELLIPSIS, Action::InsertCdrom));
+        drives->AddItem(Item("Folder as CD-ROM" B_UTF8_ELLIPSIS, Action::InsertCdrom, 1));
+        drives->AddItem(eject_item = Item("Eject CD-ROM", Action::EjectCdrom));
+        eject_item->SetEnabled(false);
         drives->AddSeparatorItem();
-        drives->AddItem(Item("Choose drive D:" B_UTF8_ELLIPSIS, HostMenu::Action::ChooseDriveD));
+        auto *serial = new BMenu("Serial ports");
+        for (int port = 1; port <= 4; ++port)
+            serial->AddItem(Item(("COM" + std::to_string(port) + B_UTF8_ELLIPSIS).c_str(), Action::ComPort, port));
+        drives->AddItem(serial);
         bar->AddItem(drives);
+        auto *network = new BMenu("Network");
+        network->AddItem(online_item = Item("Connected", Action::Network));
+        network->AddItem(listen_item = Item("Allow LAN connections", Action::NetworkListen));
+        bar->AddItem(network);
+        auto *window = new BMenu("Window");
+        window->AddItem(Item("Minimize", Action::Minimize));
+        window->AddItem(Item("Start menu", Action::StartMenu));
+        bar->AddItem(window);
         auto *help = new BMenu("Help");
         auto *about = new BMenuItem("About Neo98" B_UTF8_ELLIPSIS, new BMessage(B_ABOUT_REQUESTED));
         about->SetTarget(be_app);
@@ -563,14 +709,24 @@ class MainWindow final : public BWindow
         {
         case MenuChoice:
         {
-            const auto action = HostMenu::Action(message->GetInt32("action", 0));
-            if (action == HostMenu::Action::Open || action == HostMenu::Action::InsertCdrom ||
-                action == HostMenu::Action::ChooseDriveD)
+            using Action = HostMenu::Action;
+            const auto action = Action(message->GetInt32("action", 0));
+            int value = message->GetInt32("value", 0);
+            if (action == Action::Open || action == Action::InsertCdrom || action == Action::ChooseDriveD)
             {
-                OpenPanel(action);
+                OpenPanel(action, value);
                 break;
             }
-            HostMenu::Post({action});
+            if (action == Action::ComPort)
+            {
+                (new HostDialogsRenku::ComWindow(this, unsigned(value), com[value - 1].c_str()))->Show();
+                break;
+            }
+            if (action == Action::Minimize) { Minimize(true); break; }
+            // The items that turn something on or off say which.
+            if (action == Action::Network) value = !online_item->IsMarked();
+            else if (action == Action::NetworkListen) value = !listen_item->IsMarked();
+            HostMenu::Post({action, value});
             break;
         }
         case PanelChoice:
@@ -582,7 +738,7 @@ class MainWindow final : public BWindow
             break;
         }
         case FrameReady: ShowFrame(); break;
-        case PauseShown: pause_item->SetMarked(message->GetBool("paused")); break;
+        case MenuState: ShowState(message); break;
         case StartFailed: Failed(message->GetString("text", "")); break;
         case ChooseMachine:
         {
@@ -631,7 +787,9 @@ class MainWindow final : public BWindow
         {
             const int32 key = message->GetInt32("key", 0);
             const bool down = message->what == B_KEY_DOWN || message->what == B_UNMAPPED_KEY_DOWN;
-            if (down && (message->GetInt32("modifiers", 0) & B_COMMAND_KEY) && key == 0x27) break; // Q
+            // Command with a key of the menu (Quit, Pause, Fullscreen) is the menu's.
+            const uint32 held = uint32(message->GetInt32("modifiers", 0));
+            if (down && (held & B_COMMAND_KEY) && HasShortcut(uint32(message->GetInt32("raw_char", 0)), held)) break;
             if (const unsigned usage = HostInputRenku::Usage(key))
                 Queue({Input::Key, int(usage), down, (modifiers() & B_NUM_LOCK) != 0});
             return;
@@ -654,6 +812,7 @@ class MainWindow final : public BWindow
     {
         // Keys held when the window lost the keyboard go up for Windows.
         if (!active) { Queue({Input::Release}); memset(last_states, 0, sizeof last_states); }
+        shared.focused = active;
     }
     bool QuitRequested() override
     {
@@ -664,30 +823,95 @@ class MainWindow final : public BWindow
   private:
     Arguments &arguments;
     GuestView *view = nullptr;
-    BMenuItem *pause_item = nullptr;
+    BMenuBar *bar = nullptr;
+    BMenuItem *pause_item = nullptr, *pause_unfocused_item = nullptr, *wheel_focus_item = nullptr;
+    BMenuItem *fullscreen_item = nullptr, *scale_items[2] = {}, *eject_item = nullptr;
+    BMenuItem *online_item = nullptr, *listen_item = nullptr;
+    std::string com[4];
     float bar_height = 0;
+    int scale = 1;           // View > Scale
+    bool fullscreen = false; // View > Fullscreen
+    BRect windowed;          // the frame before full screen
     uint8 last_states[16] = {};
     std::unique_ptr<BFilePanel> panel;
     std::string failed_text;
     bool choosing_machine = false; // the panel open is that of the Windows 98 folder
 
-    BMenuItem *Item(const char *label, HostMenu::Action action)
+    BMenuItem *Item(const char *label, HostMenu::Action action, int value = 0)
     {
         auto *message = new BMessage(MenuChoice);
         message->AddInt32("action", int32(action));
+        message->AddInt32("value", value);
         return new BMenuItem(label, message);
     }
-    void OpenPanel(HostMenu::Action action)
+    // `folder`: Folder as CD-ROM rather than an image.
+    void OpenPanel(HostMenu::Action action, bool folder)
     {
+        using Action = HostMenu::Action;
         BMessage chosen(PanelChoice);
         choosing_machine = false;
         chosen.AddInt32("action", int32(action));
-        const uint32 nodes = action == HostMenu::Action::Open ? B_FILE_NODE
-                           : action == HostMenu::Action::ChooseDriveD ? B_DIRECTORY_NODE : B_FILE_NODE | B_DIRECTORY_NODE;
-        panel.reset(new BFilePanel(B_OPEN_PANEL, new BMessenger(this), nullptr, nodes, false, &chosen));
-        panel->Window()->SetTitle(action == HostMenu::Action::Open ? "Open program"
-                                  : action == HostMenu::Action::ChooseDriveD ? "Choose drive D:" : "Mount as CD-ROM");
+        const bool directory = action == Action::ChooseDriveD || (action == Action::InsertCdrom && folder);
+        panel.reset(new BFilePanel(B_OPEN_PANEL, new BMessenger(this), nullptr, directory ? B_DIRECTORY_NODE : B_FILE_NODE,
+                                   false, &chosen));
+        panel->Window()->SetTitle(action == Action::Open ? "Open program" : action == Action::ChooseDriveD ? "Folder as drive D:"
+                                  : folder ? "Folder as CD-ROM" : "CD-ROM image");
         panel->Show();
+    }
+    // The state the machine sent (SendState): marks, and the window's size.
+    void ShowState(const BMessage *state)
+    {
+        pause_item->SetMarked(state->GetBool("paused"));
+        pause_unfocused_item->SetMarked(state->GetBool("pause_unfocused"));
+        wheel_focus_item->SetMarked(state->GetBool("wheel_focus"));
+        online_item->SetMarked(state->GetBool("online"));
+        listen_item->SetMarked(state->GetBool("listen_any"));
+        eject_item->SetEnabled(*state->GetString("cdrom", ""));
+        for (int32 i = 0; i < 4; ++i) com[i] = state->GetString("com", i, "");
+        const int wanted = state->GetInt32("scale", 1);
+        scale_items[0]->SetMarked(wanted == 1);
+        scale_items[1]->SetMarked(wanted == 2);
+        fullscreen_item->SetMarked(state->GetBool("fullscreen"));
+        if (wanted != scale) { scale = wanted; FitToFrame(); }
+        SetFullscreen(state->GetBool("fullscreen"));
+    }
+    // Full screen: no border, no menu bar (Command+Shift+F comes back), the
+    // guest's screen stretched over the whole of the host's.
+    // shortcut: stretched, not letterboxed as on Linux; Windows is offered
+    // the host's screen size as a mode (OfferHostScreen), which fills it.
+    void SetFullscreen(bool on)
+    {
+        if (on == fullscreen) return;
+        fullscreen = on;
+        if (on)
+        {
+            windowed = Frame();
+            bar->Hide();
+            SetLook(B_NO_BORDER_WINDOW_LOOK);
+            const BRect screen = BScreen(this).Frame();
+            MoveTo(screen.LeftTop());
+            ResizeTo(screen.Width(), screen.Height());
+            view->MoveTo(0, 0);
+            view->ResizeTo(screen.Width(), screen.Height());
+        }
+        else
+        {
+            bar->Show();
+            SetLook(B_TITLED_WINDOW_LOOK);
+            MoveTo(windowed.LeftTop());
+            view->MoveTo(0, bar_height);
+            FitToFrame();
+        }
+    }
+    // The window follows the guest's screen, `scale` points per canvas pixel.
+    void FitToFrame()
+    {
+        if (fullscreen || !view->bitmap) return;
+        const BRect canvas = view->bitmap->Bounds();
+        const float width = (canvas.Width() + 1) * scale, height = (canvas.Height() + 1) * scale;
+        if (Bounds().Width() + 1 != width || Bounds().Height() + 1 != bar_height + height)
+            ResizeTo(width - 1, bar_height + height - 1);
+        view->ResizeTo(width - 1, height - 1);
     }
     void ShowFrame()
     {
@@ -704,9 +928,7 @@ class MainWindow final : public BWindow
             for (int row = 0; row < height; ++row)
                 memcpy(bits + size_t(row) * view->bitmap->BytesPerRow(), &shared.frame[size_t(row) * width], size_t(width) * 4);
         }
-        // The window follows the guest's screen, one canvas pixel per point.
-        if (int(view->Bounds().Width()) + 1 != width || int(view->Bounds().Height()) + 1 != height)
-            ResizeTo(width - 1, bar_height + height - 1);
+        FitToFrame();
         view->Invalidate();
     }
     void Failed(const std::string &text)
