@@ -19,6 +19,7 @@
 #include "host_clipboard_renku.h"
 #include "host_dialogs_renku.h"
 #include "host_menu_renku.h"
+#include "host_settings_renku.h"
 #include "linux_session.h"
 #include "host_cd_image.h"
 #include <AboutWindow.h>
@@ -597,6 +598,7 @@ int32 RunMachine(void *data)
     pause(false);
     release();
     clipboard.Remove();
+    RenkuSettings::Save(menu);
     shared.machine_running = false;
     if (session.app->Status() == X86::Application::Failed) fprintf(stderr, "%s\n", session.app->Error());
     if (reboot)
@@ -700,6 +702,9 @@ class MainWindow final : public BWindow
         auto *file = new BMenu("File");
         file->AddItem(Item("Open program" B_UTF8_ELLIPSIS, Action::Open));
         file->AddSeparatorItem();
+        file->AddItem(Item("Settings" B_UTF8_ELLIPSIS, Action::Preferences));
+        file->ItemAt(file->CountItems() - 1)->SetShortcut(',', B_COMMAND_KEY);
+        file->AddSeparatorItem();
         file->AddItem(new BMenuItem("Quit", new BMessage(B_QUIT_REQUESTED), 'Q'));
         bar->AddItem(file);
         // Cut, Copy and Paste of the program in front, as on Linux; their keys
@@ -784,6 +789,20 @@ class MainWindow final : public BWindow
                 break;
             }
             if (action == Action::Minimize) { Minimize(true); break; }
+            if (action == Action::Preferences)
+            {
+                if (!settings.IsValid())
+                {
+                    BMessage choose(MenuChoice);
+                    choose.AddInt32("action", int32(Action::ChooseDriveD));
+                    auto *window = new HostDialogsRenku::SettingsWindow(this, choose);
+                    settings = BMessenger(window);
+                    if (last_state.what) window->ShowState(&last_state);
+                    window->Show();
+                }
+                else if (BLooper *looper; settings.Target(&looper)) static_cast<BWindow *>(looper)->Activate();
+                break;
+            }
             // The items that turn something on or off say which.
             if (action == Action::Network) value = !online_item->IsMarked();
             else if (action == Action::NetworkListen) value = !listen_item->IsMarked();
@@ -895,6 +914,8 @@ class MainWindow final : public BWindow
     BMenuItem *fullscreen_item = nullptr, *scale_items[2] = {}, *eject_item = nullptr;
     BMenuItem *online_item = nullptr, *listen_item = nullptr;
     std::string com[4];
+    BMessenger settings;  // File > Settings… while it is open
+    BMessage last_state;  // the machine's last SendState
     float bar_height = 0;
     int scale = 1;           // View > Scale
     bool fullscreen = false; // View > Fullscreen
@@ -928,6 +949,12 @@ class MainWindow final : public BWindow
     // The state the machine sent (SendState): marks, and the window's size.
     void ShowState(const BMessage *state)
     {
+        last_state = *state;
+        if (BLooper *looper; settings.Target(&looper) && looper->Lock())
+        {
+            static_cast<HostDialogsRenku::SettingsWindow *>(looper)->ShowState(state);
+            looper->Unlock();
+        }
         pause_item->SetMarked(state->GetBool("paused"));
         pause_unfocused_item->SetMarked(state->GetBool("pause_unfocused"));
         wheel_focus_item->SetMarked(state->GetBool("wheel_focus"));
@@ -1071,6 +1098,7 @@ extern "C" bool neo98_direct_reserve(); // tools/host_direct_cpu_renku.inc
 int main(int argc, char **argv)
 {
     LinuxHost::Options options;
+    RenkuSettings::Load(argc, argv, options);
     if (!LinuxHost::Parse(argc, argv, options)) { LinuxHost::Help(true); return 2; }
     if (options.help) { LinuxHost::Help(true); return 0; }
     // Drive C: from the settings when neither the command line nor the
