@@ -8,6 +8,9 @@
 
 ![Paint, Explorer, Notepad and the Windows 98 taskbar on a Mac desktop in seamless mode](docs/images/seamless.png)
 
+> **This fork adds VitruvianOS.** Neo98 is the work of Andreas Horvath ([horvath456/neo98](https://github.com/horvath456/neo98)); this fork ([idumych/neo98](https://github.com/idumych/neo98)) ports it to [VitruvianOS](https://v-os.dev) (V\OS), a BeOS-like OS based on Linux, with a native window, menus and Deskbar entry.
+> **Download for VitruvianOS:** `neo98_0.2.37.1-1_amd64.deb` from [this fork's releases](https://github.com/idumych/neo98/releases/latest) (x86_64 only). Mac and Linux downloads stay with [the original project](https://github.com/horvath456/neo98/releases/latest). See [On VitruvianOS](#on-vitruvianos).
+
 Neo98 brings the software of the late 90s back to your computer. You install your old Windows 98 CD once. After that, Explorer, Paint and the games you played back then start with a double-click, right next to your other apps.
 
 ## Features
@@ -78,6 +81,27 @@ The same package is there as `Neo98-linux-x64.tar.gz`, for a system without FUSE
 Setup works the same way as on the Mac: choose your CD image, type in your product key, and Windows installs itself. The package runs on Ubuntu 22.04 and anything newer (glibc 2.35 or later).
 
 <p align="center"><img src="docs/images/linux-desktop.png" width="560" alt="Windows 98 Notepad and Paint inside the Neo98 window on Linux, with its GTK menu bar"></p>
+
+### On VitruvianOS
+
+Neo98 runs on VitruvianOS 0.7 on a 64-bit x86 PC, in a native V\OS window with its own menu bar, in seamless mode beside your other apps, and from Deskbar's Applications menu. Download `neo98_0.2.37.1-1_amd64.deb` from [this fork's releases](https://github.com/idumych/neo98/releases/latest) and install it in Terminal:
+
+```sh
+sudo apt install ./neo98_0.2.37.1-1_amd64.deb
+```
+
+Start Neo98 from Deskbar. The setup assistant asks for a folder that holds a copied drive C: of Windows 98 (the quickest way), or for a CD image and your product key. Installing from a CD image also needs `sudo apt install python3 qemu-system-x86 mtools cabextract tesseract-ocr`.
+
+There is no ARM64 package for V\OS: on a PC, Neo98 runs Windows code directly on the x86 processor, and its translator for ARM64 exists only on the Mac. [docs/VOS.md](docs/VOS.md) has the details and what differs from the other systems.
+
+<table>
+<tr>
+<td width="50%"><img src="docs/screenshots/vos-desktop.png" alt="The Windows 98 desktop in a VitruvianOS window, with an MS-DOS Prompt showing Windows 98 version 4.10.2222"></td>
+<td width="50%"><img src="docs/screenshots/vos-seamless.png" alt="Windows 98 Notepad and its save dialog in seamless mode on the VitruvianOS desktop"></td>
+</tr>
+</table>
+
+![Neo98's setup assistant on VitruvianOS](docs/screenshots/vos-setup.png)
 
 ## Using Neo98
 
@@ -162,6 +186,10 @@ This builds the same package as the release, in `build/Neo98.AppDir`.
 ### Renku OS
 
 A port to Renku OS x86_64 is in progress: see [docs/RENKU.md](docs/RENKU.md).
+
+### VitruvianOS
+
+The `.deb` is built on Debian trixie against a link-time V\OS SDK, in [CI](.github/workflows/deb.yml) or by hand: see [docs/VOS.md](docs/VOS.md).
 
 [docs/BUILDING.md](docs/BUILDING.md) has the details, including running Neo98 from the command line. [ARCHITECTURE.md](ARCHITECTURE.md) explains how Neo98 works inside, and [docs/ARM64-APPS.md](docs/ARM64-APPS.md) shows how to write native ARM64 programs for it.
 

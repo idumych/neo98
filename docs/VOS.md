@@ -34,6 +34,28 @@ There is no arm64 package. Neo98 runs the programs' x86 code directly on an x86-
 its translator for ARM processors (FEX) exists only for macOS, and the portable Unicorn engine
 would be far too slow.
 
+## Tested
+
+Neo98 0.2.37.1 was tested on VitruvianOS 0.7.0 (Debian trixie, Linux 6.12) x86_64 in QEMU/KVM:
+the .deb installs with apt, Neo98 is in Deskbar's Applications menu, the setup assistant takes a
+copied Windows 98 SE drive C: and starts it, Windows runs on the direct engine (the log says
+`CPU engine=native`), the MS-DOS Prompt, the menus, the clipboard both ways, seamless mode
+(started in it, switched off, and quitting by itself when the last Windows window closes),
+settings that outlive a restart, and Quit. A CD image install was checked only up to the
+assistant's first step (it runs the setup script, which checks the image).
+
+## Known issues
+
+- **Sound is noise.** Every Windows sound comes out as loud noise on V\OS, although the Media
+  Kit player reports 16-bit stereo at 44.1 kHz and plays a test tone cleanly. Turn the volume
+  down until this is fixed.
+- **Switching seamless mode on while Windows runs** (View > Seamless) can leave the menus and
+  dialogs of programs that were already open invisible, and crashed Neo98 once as a dialog
+  opened. Starting in seamless mode (Neo98 remembers it) and switching it off work.
+- V\OS identifies a file by its contents before its extension: `.exe` files get Neo98's type
+  through a rule for their `MZ` header, but `.bat` and `.cue` files stay plain text, and `.com`
+  files without a header aren't recognised. Open those with **File > Open program…**.
+
 ## Differences from Renku OS
 
 | | Renku OS | VitruvianOS |
