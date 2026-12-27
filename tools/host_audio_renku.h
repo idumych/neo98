@@ -30,7 +30,14 @@ class Device
         output.block = BlockFrames;
         Sound::SetOutput(output);
     }
-    ~Device() { Stop(); }
+    // Before the application ends: the player's node thread fills buffers
+    // from the Media Kit's shared buffer list, which goes with the roster.
+    void Stop()
+    {
+        if (!player) return;
+        player->Stop();
+        player.reset();
+    }
 
   private:
     // As on Linux: 1024 frames, 23 milliseconds, the step of a DirectSound
@@ -66,12 +73,6 @@ class Device
         }
         player->SetHasData(true);
         return true;
-    }
-    void Stop()
-    {
-        if (!player) return;
-        player->Stop();
-        player.reset();
     }
 };
 } // namespace HostAudio

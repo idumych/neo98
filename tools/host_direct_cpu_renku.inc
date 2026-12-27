@@ -212,11 +212,16 @@ extern "C" int neo98_direct_handle_signal(int signal, siginfo_t *info, void *opa
         // may be set to kill without a report.
         if (signal == SIGILL || signal == SIGSEGV || signal == SIGBUS || signal == SIGFPE)
         {
+            // The thread-local first, in a statement of its own: GCC may put
+            // its __tls_get_addr call between the stack arguments of
+            // snprintf, at rsp % 16 == 8, and Renku's runtime_loader faults
+            // there on a thread's first TLS access (a runtime_loader bug).
+            const int traps = *static_cast<volatile bool *>(&neo98_direct_clock_trap);
             char line[200];
             const int length = snprintf(line, sizeof line,
                 "neo98: signal %d code %d trap %u error %#lx at %#lx cs %#x address %p traps %d\n", signal,
                 info->si_code, trap, (unsigned long)tail.error_code, (unsigned long)ip, cs, info->si_addr,
-                int(neo98_direct_clock_trap));
+                traps);
             if (length > 0)
                 write(2, line, size_t(length));
         }

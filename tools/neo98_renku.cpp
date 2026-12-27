@@ -654,6 +654,7 @@ int32 RunMachine(void *data)
         arguments.restart = true;
     }
     session.Stop();
+    audio.Stop();
     BMessage ended(MachineEnded);
     arguments.window.SendMessage(&ended);
     return 0;
@@ -1165,15 +1166,9 @@ int main(int argc, char **argv)
     again.push_back(executable.c_str());
     for (size_t i = 1; i < arguments.restart_arguments.size(); ++i) again.push_back(arguments.restart_arguments[i].c_str());
     again.push_back(nullptr);
-    // shortcut: fork and exec, not load_image: load_image faults in this
-    // process (an SSE store in runtime_loader's allocator, misaligned), which
-    // a small program calling it does not.
-    const pid_t child = fork();
-    if (child == 0)
-    {
-        execv(again[0], const_cast<char *const *>(again.data()));
-        _exit(127);
-    }
-    if (child < 0) { fprintf(stderr, "Restart failed: %s\n", strerror(errno)); return 1; }
+    extern char **environ;
+    const thread_id team = load_image(int32(again.size() - 1), again.data(), const_cast<const char **>(environ));
+    if (team < 0) { fprintf(stderr, "Restart failed: %s\n", strerror(team)); return 1; }
+    resume_thread(team);
     return 0;
 }
