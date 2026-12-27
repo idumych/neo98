@@ -4,13 +4,20 @@
 // X86::Application::SessionExitToDos), the host starts again with the
 // program alone (NEO98_DOS_MODE, NEO98_DOS_MODE_COMMAND), and when that has
 // ended Windows boots again. And the DOS program settings the HostMenu asks
-// for (Action::DosSettings), as there. (The host includes src/x86_app.h with
-// its private members open.)
+// for (Action::DosSettings), and the alert of a DOS program that failed, as
+// there. (The host includes src/x86_app.h with its private members open.)
 #pragma once
 #include "../src/dos_vm.h"
 #include "../src/user.h"
 #include "../src/x86_app.h"
+#include "host_menu_renku.h"
 #include "linux_session.h"
+#include <Alert.h>
+#include <cstring>
+#include <mutex>
+#include <thread>
+#include <utility>
+#include <vector>
 #include <cstdio>
 #include <cstdlib>
 #include <functional>
@@ -70,4 +77,64 @@ inline void Settings(X86::Application &app, std::string path,
     }
     app.RequestDosSettings(path.c_str(), active && path == active ? owner : 0);
 }
+// A DOS program that failed to start or ended with an error: an alert with
+// Close, Settings… and Restart, as the GTK dialog of tools/neo98_linux.cpp.
+// NEO98_DOS_FAILURE_ACTION=settings or retry answers it for the tests.
+class Failures
+{
+    std::mutex lock;
+    std::vector<std::pair<std::string, std::string>> failed, retry;
+
+  public:
+    Failures()
+    {
+        X86::Application::SetDosFailureHook(this, [](void *context, const char *path, const char *error) {
+            auto &self = *static_cast<Failures *>(context);
+            std::lock_guard<std::mutex> hold(self.lock);
+            self.failed.emplace_back(path, error);
+        });
+    }
+    ~Failures() { X86::Application::SetDosFailureHook(nullptr, nullptr); }
+    // On the machine's thread, once a turn.
+    void Pump(LinuxHost::Session &session)
+    {
+        std::vector<std::pair<std::string, std::string>> now, again;
+        {
+            std::lock_guard<std::mutex> hold(lock);
+            now.swap(failed);
+            again.swap(retry);
+        }
+        const char *action = getenv("NEO98_DOS_FAILURE_ACTION");
+        for (const auto &failure : now)
+        {
+            printf("NEO98 HOST DOS failure %s: %s\n", failure.first.c_str(), failure.second.c_str());
+            fflush(stdout);
+            if (action && !strcmp(action, "settings")) session.app->RequestDosSettings(failure.first.c_str());
+            else if (action && !strcmp(action, "retry")) again.push_back(failure);
+            else if (!action)
+                std::thread([this, failure] {
+                    auto *alert = new BAlert("DOS program", failure.second.c_str(), "Close", "Settings…", "Restart",
+                                             B_WIDTH_AS_USUAL, B_STOP_ALERT);
+                    alert->SetShortcut(0, B_ESCAPE);
+                    const int32 answer = alert->Go();
+                    if (answer == 1) HostMenu::Post({HostMenu::Action::DosSettings, 0, failure.first});
+                    std::lock_guard<std::mutex> hold(lock);
+                    if (answer == 2) retry.push_back(failure);
+                }).detach();
+        }
+        for (const auto &failure : again)
+        {
+            // The program again, and a message that wakes the machine for it.
+            X86::Application::RequestOpen(failure.first.c_str());
+            unsigned windows[User::WindowCapacity], count = 0;
+            if (User::WindowSnapshot(0, windows, User::WindowCapacity, count))
+                for (unsigned i = 0; i < count; ++i)
+                    if (User::WindowProcess(windows[i]) == session.app->process_id)
+                    {
+                        User::PostMessage(windows[i], 0, 0, 0);
+                        break;
+                    }
+        }
+    }
+};
 } // namespace RenkuDosMode

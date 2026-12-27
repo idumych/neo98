@@ -382,6 +382,7 @@ int32 RunMachine(void *data)
     clipboard.Install();
     auto next_handoff = std::chrono::steady_clock::now();
     RenkuScript::Script script; // NEO98_HOST_INPUT and NEO98_HOST_DEADLINE of the host tests
+    RenkuDosMode::Failures dos_failures; // the alert of a DOS program that failed
     while (running && !session.Finished())
     {
         std::deque<Input> input;
@@ -655,6 +656,7 @@ int32 RunMachine(void *data)
         // over it (GuestView), as on Linux; off by default in User.
         User::ShowPointer(shared.pointer_in_guest && !last_console && !seamless.Shown());
         if (!script.Pump(session)) running = !(quit = script.expired);
+        dos_failures.Pump(session);
         if (!paused) session.app->Pump(8);
         // Windows ended: by ExitWindowsEx (the hook) or with its shell, as on Linux.
         unsigned end_flags = 0, end_code = 0;
