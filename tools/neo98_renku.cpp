@@ -6,7 +6,7 @@
 // runtime. The window's thread queues keys, the mouse and menu requests for it
 // (tools/host_menu_renku.h) and draws the frames it hands over.
 //
-// shortcut: left out for now, as the first native host: seamless windows,
+// shortcut: left out for now, as the first native host:
 // Vulkan/3D, game machines and saved states, the setup assistant, the DOS
 // machine, the clipboard, updates, cameras and the microphone.
 #define private public
@@ -17,6 +17,7 @@
 #include "host_audio_renku.h"
 #include "host_input_renku.h"
 #include "host_menu_renku.h"
+#include "host_seamless_renku.h"
 #include "linux_session.h"
 #include "host_cd_image.h"
 #include <AboutWindow.h>
@@ -184,6 +185,8 @@ int32 RunMachine(void *data)
     const auto &options = arguments.options;
     static HostAudio::Device audio;
     audio.Install();
+    if (options.seamless) RenkuSeamless::Seamless::Prepare(options.seamless_taskbar);
+    else
     {
         // The desktop size that fills the screen is a mode like any other.
         const BRect screen = BScreen().Frame();
@@ -229,6 +232,12 @@ int32 RunMachine(void *data)
             if (mounted.extra[i].cdrom) cdrom_letter = mounted.extra[i].letter;
         }
     const unsigned language = HostKeymap::Language();
+    // --seamless: the guest's windows as BWindows of their own (tools/host_seamless_renku.h).
+    RenkuSeamless::Seamless seamless({[](int usage, bool down, bool num) { Queue({Input::Key, usage, down, num}); },
+                                      [](unsigned usb) { Queue({Input::Modifiers, int(usb)}); },
+                                      [](int x, int y, unsigned held) { Queue({Input::Mouse, x, y, int(held)}); },
+                                      [](int delta) { Queue({Input::Wheel, delta}); }, [] { Queue({Input::Release}); }});
+    bool seamless_dirty = true;
     std::map<unsigned, UsbKeys::Key> held; // by USB usage
     unsigned buttons = 0;
     bool running = true, reboot = false, exitwindows = false, paused = false;
@@ -306,6 +315,7 @@ int32 RunMachine(void *data)
             else if (event.kind == Input::Wheel)
                 session.app->MouseWheel(event.a);
         }
+        seamless.Pump();
         HostMenu::Request request;
         while (HostMenu::Next(request))
         {
@@ -388,7 +398,7 @@ int32 RunMachine(void *data)
         }
         // Windows draws its pointer into its screen while the host's is hidden
         // over it (GuestView), as on Linux; off by default in User.
-        User::ShowPointer(shared.pointer_in_guest && !last_console);
+        User::ShowPointer(shared.pointer_in_guest && !last_console && !seamless.Shown());
         if (!paused) session.app->Pump(8);
         // Windows ended: by ExitWindowsEx (the hook) or with its shell, as on Linux.
         unsigned end_flags = 0, end_code = 0;
@@ -414,6 +424,19 @@ int32 RunMachine(void *data)
         last_width = width;
         last_height = height;
         const auto now = std::chrono::steady_clock::now();
+        if (options.seamless && pixels && !last_console && RenkuSeamless::Seamless::Fits(width, height))
+        {
+            seamless_dirty |= dirty;
+            if (now - last_present >= std::chrono::milliseconds(16))
+            {
+                seamless.Present(arguments.window, reinterpret_cast<const unsigned char *>(pixels), seamless_dirty,
+                                 options.seamless_taskbar);
+                seamless_dirty = false;
+                last_present = now;
+            }
+            dirty = false;
+        }
+        else if (seamless.Hide(arguments.window)) dirty = seamless_dirty = true;
         if (dirty && pixels && width > 0 && height > 0 && now - last_present >= std::chrono::milliseconds(16))
         {
             {
@@ -429,6 +452,7 @@ int32 RunMachine(void *data)
     }
     pause(false);
     release();
+    seamless.Close();
     shared.machine_running = false;
     if (session.app->Status() == X86::Application::Failed) fprintf(stderr, "%s\n", session.app->Error());
     if (reboot)
