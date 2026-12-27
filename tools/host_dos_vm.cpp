@@ -30,6 +30,9 @@
 #include <copyfile.h>
 #include <mach-o/dyld.h>
 #endif
+#ifdef __HAIKU__
+#include "host_dos_renku.h"
+#endif
 #include <filesystem>
 #include <atomic>
 #include <chrono>
@@ -161,6 +164,9 @@ bool LoadDosCore(unsigned slot, Core &core, char *error, unsigned capacity)
             }
         }
     }
+#endif
+#ifdef __HAIKU__
+    if (!library || !*library) packaged = HostDosRenku::CorePath();
 #endif
     if (!library || !*library) library = packaged.empty() ? NEO98_DOSBOX_CORE : packaged.c_str();
     const char *temporary = getenv("TMPDIR");
