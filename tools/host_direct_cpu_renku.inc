@@ -28,6 +28,17 @@
 //   gettid/tgkill                        find_thread/send_signal (renku_native.h)
 static_assert(sizeof(Neo98DirectFrame::guest_fp) == 512);
 
+// Fault signals run again because they came late (neo98_direct_handle_signal).
+static std::atomic<unsigned long long> direct_late_faults{0};
+static struct DirectLateFaultStats
+{
+    ~DirectLateFaultStats()
+    {
+        if (getenv("NEO98_NATIVE_STATS"))
+            fprintf(stderr, "DIRECT STATS late_faults=%llu\n", direct_late_faults.load());
+    }
+} direct_late_fault_stats;
+
 // The FXSAVE image of the signal context as XSAVE left it: the x87 and SSE
 // state in their initial form where XSTATE_BV says they were.
 static void TakeFpu(ucontext_t &context, user_fpregs_struct &out)
@@ -62,6 +73,21 @@ extern "C" int neo98_direct_handle_signal(int signal, siginfo_t *info, void *opa
     auto &tail = Renku::Tail(context);
     const uint64_t ip = r.rip;
     const unsigned cs = tail.cs, trap = tail.trap_number;
+    // A fault signal that came late: the kernel fills the trap number and
+    // error code from the frame it delivers on, and a kernel without
+    // "fault signals first" (RenkuOS #2264) delivers a pending timer signal
+    // before the fault signal of the exception just raised, which then comes
+    // on the sigreturn of the timer's handler (the syscall frame, vector 99)
+    // with the trap and error code of that frame. The instruction faults
+    // again at once with the right ones, so it is simply run again. Faults
+    // put the instruction pointer on the faulting instruction; SIGTRAP,
+    // which does not, is not among these.
+    if ((signal == SIGILL || signal == SIGSEGV || signal == SIGBUS || signal == SIGFPE) && trap >= 32 &&
+        info->si_code >= ILL_ILLOPC && info->si_code < TRAP_BRKPT)
+    {
+        direct_late_faults.fetch_add(1, std::memory_order_relaxed);
+        return 0;
+    }
     // A general protection fault: Linux's SIGSEGV with trap 13.
     const bool protection = signal == SIGILL && trap == 13;
     if (live && direct_arena && signal == int(direct_arena->signal_number) && !live->want_slice &&
@@ -181,6 +207,18 @@ extern "C" int neo98_direct_handle_signal(int signal, siginfo_t *info, void *opa
             else
                 before.sa_handler(signal);
             return 0;
+        }
+        // A fault the host cannot take: say where, as Renku's debug server
+        // may be set to kill without a report.
+        if (signal == SIGILL || signal == SIGSEGV || signal == SIGBUS || signal == SIGFPE)
+        {
+            char line[200];
+            const int length = snprintf(line, sizeof line,
+                "neo98: signal %d code %d trap %u error %#lx at %#lx cs %#x address %p traps %d\n", signal,
+                info->si_code, trap, (unsigned long)tail.error_code, (unsigned long)ip, cs, info->si_addr,
+                int(neo98_direct_clock_trap));
+            if (length > 0)
+                write(2, line, size_t(length));
         }
         sigaction(signal, &before, nullptr);
         send_signal(find_thread(nullptr), signal);
