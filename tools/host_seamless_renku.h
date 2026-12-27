@@ -27,6 +27,7 @@
 // warping the pointer for SetCursorPos.
 #pragma once
 #include "host_input_renku.h"
+#include "host_menu_renku.h"
 #include "host_seamless.h"
 #include <Bitmap.h>
 #include <Cursor.h>
@@ -144,8 +145,8 @@ class ItemWindow final : public BWindow
     bool minimized = false;       // as last asked, before the server has done it
     bool guest_minimized = false; // as the guest showed it last
 
-    // Keys go to Windows whatever Command does in the system, except Quit,
-    // as in the main window of tools/neo98_renku.cpp.
+    // Keys go to Windows whatever Command does in the system, except Quit
+    // and Seamless, as in the main window of tools/neo98_renku.cpp.
     void DispatchMessage(BMessage *message, BHandler *target) override
     {
         const auto *states = static_cast<const uint8 *>(nullptr);
@@ -160,6 +161,13 @@ class ItemWindow final : public BWindow
             const int32 key = message->GetInt32("key", 0);
             const bool down = message->what == B_KEY_DOWN || message->what == B_UNMAPPED_KEY_DOWN;
             if (down && (message->GetInt32("modifiers", 0) & B_COMMAND_KEY) && key == 0x27) break; // Q
+            // Command+Shift+S, View > Seamless: the way back to the main window.
+            if ((message->GetInt32("modifiers", 0) & (B_COMMAND_KEY | B_SHIFT_KEY)) == (B_COMMAND_KEY | B_SHIFT_KEY) &&
+                key == 0x3d)
+            {
+                if (down) HostMenu::Post({HostMenu::Action::Seamless});
+                return;
+            }
             if (const unsigned usage = HostInputRenku::Usage(key))
                 sink.key(int(usage), down, (modifiers() & B_NUM_LOCK) != 0);
             return;

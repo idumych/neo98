@@ -34,6 +34,7 @@ inline void Load(int &argc, char **&argv, LinuxHost::Options &options)
     if (!HostSettings::Load(saved)) return;
     options.scale = unsigned(saved.scale);
     options.fullscreen = saved.fullscreen;
+    options.seamless = saved.seamless;
     options.offline = !saved.online;
     options.net_listen = saved.net_listen;
     options.pause_unfocused = saved.pause_unfocused;
@@ -70,6 +71,7 @@ inline void Save(const HostMenu::State &state)
     if (!loaded) return;
     saved.scale = state.scale;
     saved.fullscreen = state.fullscreen;
+    saved.seamless = state.seamless;
     saved.online = state.online;
     saved.net_listen = state.net_listen;
     saved.pause_unfocused = state.pause_unfocused;

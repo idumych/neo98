@@ -203,6 +203,7 @@ void SendState(const BMessenger &window, const HostMenu::State &menu)
     state.AddBool("online", menu.online);
     state.AddBool("listen_any", menu.net_listen.compare(0, 4, "127.") != 0);
     state.AddBool("fullscreen", menu.fullscreen);
+    state.AddBool("seamless", menu.seamless);
     state.AddInt32("scale", menu.scale);
     state.AddString("cdrom", menu.cdrom.c_str());
     state.AddString("drive_d", menu.drive_d.c_str());
@@ -278,6 +279,7 @@ int32 RunMachine(void *data)
     HostMenu::State menu;
     menu.scale = int(options.scale == 2 ? 2 : 1);
     menu.fullscreen = options.fullscreen;
+    menu.seamless = options.seamless;
     menu.online = !options.offline;
     menu.net_listen = session.network.ListenPolicy();
     menu.pause_unfocused = options.pause_unfocused;
@@ -417,6 +419,26 @@ int32 RunMachine(void *data)
                 User::SetWheelToPointer(!menu.wheel_focus);
             }
             else if (request.action == Action::Fullscreen) menu.fullscreen = !menu.fullscreen;
+            else if (request.action == Action::Seamless)
+            {
+                // As set_seamless in tools/neo98_linux.cpp: the guest's
+                // screen becomes the Renku screen, or the registry's size
+                // again, with the screen's size a mode.
+                menu.seamless = !menu.seamless;
+                if (menu.seamless) menu.fullscreen = false;
+                const BRect screen = BScreen().Frame();
+                X86::Application::SetHostDisplay(menu.seamless ? int(screen.Width()) + 1 : 0,
+                                                 menu.seamless ? int(screen.Height()) + 1 : 0, true);
+                if (!menu.seamless) X86::Application::OfferHostScreen(int(screen.Width()) + 1, int(screen.Height()) + 1);
+                X86::Application::SetHostWorkArea(menu.seamless && !options.seamless_taskbar);
+                fprintf(stderr, "NEO98 seamless=%d\n", menu.seamless);
+                // shortcut: the new size waits for a GetMessage of the guest,
+                // which an idle desktop makes once a minute; a pointer move
+                // there and back wakes the window under the pointer.
+                const int x = session.app->mouse_x, y = session.app->mouse_y;
+                session.app->MouseButtons(x > 0 ? x - 1 : x + 1, y, buttons);
+                session.app->MouseButtons(x, y, buttons);
+            }
             else if (request.action == Action::Scale) menu.scale = request.value == 2 ? 2 : 1;
             else if (request.action == Action::Network)
             {
@@ -634,7 +656,7 @@ int32 RunMachine(void *data)
         last_width = width;
         last_height = height;
         const auto now = std::chrono::steady_clock::now();
-        if (options.seamless && pixels && !last_console && RenkuSeamless::Seamless::Fits(width, height))
+        if (menu.seamless && pixels && !last_console && RenkuSeamless::Seamless::Fits(width, height))
         {
             seamless_dirty |= dirty;
             if (now - last_present >= std::chrono::milliseconds(16))
@@ -690,7 +712,8 @@ int32 RunMachine(void *data)
         // What the menu changed, as on Linux.
         again.insert(again.end(), {menu.fullscreen ? "--fullscreen" : "--no-fullscreen", menu.online ? "--online" : "--offline",
                                    "--net-listen", menu.net_listen, menu.pause_unfocused ? "--pause-unfocused" : "--no-pause-unfocused",
-                                   menu.wheel_focus ? "--wheel-focus" : "--wheel-pointer", "--scale", std::to_string(menu.scale)});
+                                   menu.wheel_focus ? "--wheel-focus" : "--wheel-pointer", "--scale", std::to_string(menu.scale),
+                                   menu.seamless ? "--seamless" : "--no-seamless"});
         arguments.restart = true;
     }
     session.Stop();
@@ -797,6 +820,8 @@ class MainWindow final : public BWindow
         auto *view_menu = new BMenu("View");
         view_menu->AddItem(fullscreen_item = Item("Fullscreen", Action::Fullscreen));
         fullscreen_item->SetShortcut('F', B_COMMAND_KEY | B_SHIFT_KEY);
+        view_menu->AddItem(seamless_item = Item("Seamless", Action::Seamless));
+        seamless_item->SetShortcut('S', B_COMMAND_KEY | B_SHIFT_KEY);
         view_menu->AddSeparatorItem();
         view_menu->AddItem(scale_items[0] = Item("Scale 1×", Action::Scale, 1));
         view_menu->AddItem(scale_items[1] = Item("Scale 2×", Action::Scale, 2));
@@ -981,7 +1006,7 @@ class MainWindow final : public BWindow
     GuestView *view = nullptr;
     BMenuBar *bar = nullptr;
     BMenuItem *pause_item = nullptr, *pause_unfocused_item = nullptr, *wheel_focus_item = nullptr;
-    BMenuItem *fullscreen_item = nullptr, *scale_items[2] = {}, *eject_item = nullptr;
+    BMenuItem *fullscreen_item = nullptr, *seamless_item = nullptr, *scale_items[2] = {}, *eject_item = nullptr;
     BMenuItem *online_item = nullptr, *listen_item = nullptr;
     std::string com[4];
     BMessenger settings;  // File > Settings… while it is open
@@ -1037,6 +1062,7 @@ class MainWindow final : public BWindow
         scale_items[0]->SetMarked(wanted == 1);
         scale_items[1]->SetMarked(wanted == 2);
         fullscreen_item->SetMarked(state->GetBool("fullscreen"));
+        seamless_item->SetMarked(state->GetBool("seamless"));
         if (wanted != scale) { scale = wanted; FitToFrame(); }
         SetFullscreen(state->GetBool("fullscreen"));
     }
