@@ -1336,8 +1336,8 @@ class Neo98App final : public BApplication
 };
 }
 
-#if defined(NEO98_NO_UNICORN) && defined(__HAIKU__)
-extern "C" bool neo98_direct_reserve(); // tools/host_direct_cpu_renku.inc
+#if defined(NEO98_NO_UNICORN)
+extern "C" bool neo98_direct_reserve(); // tools/host_direct_cpu_renku.inc, tools/host_direct_cpu.inc
 #endif
 #if defined(NEO98_VOS)
 // V\OS runs the runtime's Linux code, whose saved states ask the allocator of
@@ -1363,9 +1363,9 @@ int main(int argc, char **argv)
     for (int i = 1; i < argc; ++i) named |= !strcmp(argv[i], "--drive-c") || !strcmp(argv[i], "--system-tree");
     if (const std::string path = MachinePath(); !named && !path.empty()) setenv("NEO98_WIN98_ROOT", path.c_str(), 1);
     Arguments arguments{argc, argv, options};
-#if defined(NEO98_NO_UNICORN) && defined(__HAIKU__)
+#if defined(NEO98_NO_UNICORN)
     // The direct engine's 4 GiB of guest addresses, before the Interface Kit
-    // puts its shared memory there. (On V\OS, Linux maps it high.)
+    // puts its shared memory there (Renku OS and V\OS alike).
     if (!neo98_direct_reserve()) fprintf(stderr, "The guest's address range could not be reserved.\n");
 #endif
     {

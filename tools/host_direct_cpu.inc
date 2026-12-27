@@ -369,6 +369,17 @@ DirectThreadState &DirectThread()
     return value;
 }
 std::atomic<unsigned long long> direct_host_tsc_traps{0};
+#if !defined(__HAIKU__)
+// The guest's addresses for the BeAPI host on VitruvianOS (tools/neo98_renku.cpp
+// with NEO98_VOS), taken before its BApplication: there too the Interface Kit
+// maps the memory it shares with app_server from 0x60000000 up, inside the
+// guest's 4 GiB, as host_direct_cpu_renku.inc explains for Renku OS.
+extern "C" bool neo98_direct_reserve()
+{
+    std::lock_guard<std::recursive_mutex> lock(Arena().mutex);
+    return Arena().Initialize();
+}
+#endif
 #if defined(__HAIKU__)
 #include "host_direct_cpu_renku.inc"
 #else

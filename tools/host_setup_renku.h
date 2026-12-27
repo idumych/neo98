@@ -212,8 +212,14 @@ class Window final : public BWindow
     {
         source = new BTextControl("Source:", "", nullptr);
         // ~/config/data is the packages' and read-only; machines go to the non-packaged data.
+        // V\OS has no packaged data: its ~/config/data is the user's own.
         BPath data;
-        const std::string base = find_directory(B_USER_NONPACKAGED_DATA_DIRECTORY, &data, true) == B_OK ? data.Path() : SettingsFolder();
+#if defined(NEO98_VOS)
+        const directory_which machines = B_USER_DATA_DIRECTORY;
+#else
+        const directory_which machines = B_USER_NONPACKAGED_DATA_DIRECTORY;
+#endif
+        const std::string base = find_directory(machines, &data, true) == B_OK ? data.Path() : SettingsFolder();
         target = new BTextControl("Destination:", (base + "/Neo98/Machines/Windows98").c_str(), nullptr);
         key = new BTextControl("Product key:", "", nullptr);
         key->TextView()->HideTyping(true);
