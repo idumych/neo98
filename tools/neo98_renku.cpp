@@ -1177,8 +1177,13 @@ class Neo98App final : public BApplication
         auto *about = new BAboutWindow("Neo98", AppSignature);
         // As the Linux host's (tools/host_gtk_linux.h), with the licences.
         about->AddDescription("Windows 98 programs on your Renku OS desktop.");
+#if defined(NEO98_NO_UNICORN)
+        // The direct engine runs the guest's code on the processor itself.
+        about->AddText("Neo98 is free software under the GNU General Public License, version 2 or later.");
+#else
         about->AddText("Neo98 is free software under the GNU General Public License, version 2 or later. "
                        "Its x86 engine, Unicorn, is under version 2 only.");
+#endif
         about->Show();
     }
     bool QuitRequested() override
