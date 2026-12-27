@@ -859,7 +859,11 @@ class MainWindow final : public BWindow
         ResizeTo(639, bar_height + 479);
         view = new GuestView(BRect(0, bar_height, 639, bar_height + 479));
         AddChild(view);
-        CenterOnScreen();
+        // Where it was last, if that is still on the screen.
+        BPoint last;
+        if (sscanf(RenkuSettings::window.c_str(), "%f,%f", &last.x, &last.y) == 2 && BScreen(this).Frame().Contains(last))
+            MoveTo(last);
+        else CenterOnScreen();
         view->MakeFocus();
         be_clipboard->StartWatching(BMessenger(this));
     }
@@ -1070,6 +1074,13 @@ class MainWindow final : public BWindow
     // guest's screen stretched over the whole of the host's.
     // shortcut: stretched, not letterboxed as on Linux; Windows is offered
     // the host's screen size as a mode (OfferHostScreen), which fills it.
+    void FrameMoved(BPoint where) override
+    {
+        BWindow::FrameMoved(where);
+        if (fullscreen) return;
+        std::lock_guard<std::mutex> hold(RenkuSettings::window_lock);
+        RenkuSettings::window = std::to_string(int(where.x)) + "," + std::to_string(int(where.y));
+    }
     void SetFullscreen(bool on)
     {
         if (on == fullscreen) return;

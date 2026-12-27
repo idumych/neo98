@@ -16,6 +16,7 @@
 // net.wifi = 0 Network > Wi-Fi in Windows
 // audio.microphone = 1 Machine > Microphone in Windows
 // pause.unfocused = 0 Machine > Pause when Neo98 loses focus
+// window = 120,80 where the Renku host's window was last, "X,Y"
 // cdrom = /path/to.iso the disc in the CD-ROM drive
 // drive.D = /path/to/folder further fixed drives, D: to Z:
 // com.2 = tcp:127.0.0.1:7898 where COM1 to COM4 lead
@@ -83,6 +84,9 @@ struct Settings
     // A desktop size of its own, "WIDTHxHEIGHT";
     // empty for the size the registry of the machine names.
     std::string desktop;
+    // The Renku host's window: the screen point of its top left, "X,Y";
+    // empty for the middle of the screen.
+    std::string window;
     std::string cdrom;
     std::string drives[26]; // index letter - 'A'; C: is the machine's
     // Machine > Serial ports: the endpoint of COM1 to COM4, empty
@@ -240,6 +244,8 @@ inline bool Load(Settings &settings)
             settings.scale = atoi(value.c_str()) == 2 ? 2 : 1;
         else if (name == "desktop")
             settings.desktop = value;
+        else if (name == "window")
+            settings.window = value;
         else if (name == "fullscreen")
             settings.fullscreen = atoi(value.c_str()) != 0;
         else if (name == "seamless")
@@ -316,6 +322,7 @@ inline bool Save(const Settings &settings)
     fprintf(file, "machine = %s\n", settings.machine.c_str());
     fprintf(file, "scale = %d\n", settings.scale);
     if (!settings.desktop.empty()) fprintf(file, "desktop = %s\n", settings.desktop.c_str());
+    if (!settings.window.empty()) fprintf(file, "window = %s\n", settings.window.c_str());
     fprintf(file, "fullscreen = %d\n", settings.fullscreen ? 1 : 0);
     fprintf(file, "seamless = %d\n", settings.seamless ? 1 : 0);
     fprintf(file, "seamless.taskbar = %d\n", settings.seamless_taskbar ? 1 : 0);

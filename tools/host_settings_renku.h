@@ -13,6 +13,7 @@
 #include "linux_session.h"
 #include <FindDirectory.h>
 #include <Path.h>
+#include <mutex>
 
 namespace RenkuSettings
 {
@@ -21,6 +22,10 @@ inline std::vector<std::string> arguments;
 // Load ran: a game machine keeps its own settings.ini, which Save must not
 // write over with the Renku host's.
 inline bool loaded = false;
+// The main window's top left, as the window thread last saw it outside full
+// screen and the seamless view; Save writes it.
+inline std::mutex window_lock;
+inline std::string window;
 inline std::vector<char *> pointers;
 
 // The options from the file, and argv with --drive and --cdrom for the
@@ -32,6 +37,7 @@ inline void Load(int &argc, char **&argv, LinuxHost::Options &options)
     else if (BPath path; find_directory(B_USER_SETTINGS_DIRECTORY, &path, true) == B_OK && path.Append("Neo98/settings.ini") == B_OK)
         HostSettings::FileOverride() = path.Path();
     if (!HostSettings::Load(saved)) return;
+    window = saved.window;
     options.scale = unsigned(saved.scale);
     options.fullscreen = saved.fullscreen;
     options.seamless = saved.seamless;
@@ -72,6 +78,10 @@ inline void Save(const HostMenu::State &state)
     saved.scale = state.scale;
     saved.fullscreen = state.fullscreen;
     saved.seamless = state.seamless;
+    {
+        std::lock_guard<std::mutex> hold(window_lock);
+        saved.window = window;
+    }
     saved.online = state.online;
     saved.net_listen = state.net_listen;
     saved.pause_unfocused = state.pause_unfocused;
