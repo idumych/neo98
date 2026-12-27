@@ -392,13 +392,14 @@ int32 RunMachine(void *data)
         }
         HostMenu::Request request;
         bool menu_changed = false;
+        const char *pause_why = nullptr;
         while (HostMenu::Next(request))
         {
             using Action = HostMenu::Action;
             menu_changed = true;
             if (request.action == Action::Quit) running = false;
             else if (request.action == Action::Reboot) { reboot = true; running = false; }
-            else if (request.action == Action::Pause) menu.paused = !menu.paused;
+            else if (request.action == Action::Pause) { menu.paused = !menu.paused; pause_why = "menu"; }
             else if (request.action == Action::PauseUnfocused) menu.pause_unfocused = !menu.pause_unfocused;
             else if (request.action == Action::WheelFocus)
             {
@@ -536,7 +537,7 @@ int32 RunMachine(void *data)
         auto_paused = menu.pause_unfocused && !shared.focused;
         if (paused != (menu.paused || auto_paused))
         {
-            pause(menu.paused || auto_paused, menu.paused ? "menu" : auto_paused ? "NEO98 lost the focus" : "NEO98 has the focus again");
+            pause(menu.paused || auto_paused, pause_why ? pause_why : auto_paused ? "NEO98 lost the focus" : "NEO98 has the focus again");
             menu_changed = true;
         }
         if (menu_changed) SendState(arguments.window, menu);
