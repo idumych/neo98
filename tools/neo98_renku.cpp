@@ -16,6 +16,7 @@
 #include "guest_screen_scale.h"
 #include "host_audio_renku.h"
 #include "host_input_renku.h"
+#include "host_clipboard_renku.h"
 #include "host_dialogs_renku.h"
 #include "host_menu_renku.h"
 #include "linux_session.h"
@@ -74,6 +75,7 @@ struct Shared
     std::atomic<bool> pointer_in_guest{false}; // the pointer is over the guest's screen
     std::atomic<bool> focused{true};           // the window has the keyboard
 } shared;
+HostClipboardRenku::Clipboard clipboard;
 void Queue(Input input)
 {
     std::lock_guard<std::mutex> hold(shared.lock);
@@ -307,6 +309,38 @@ int32 RunMachine(void *data)
             }
         return false;
     };
+    // The clipboard both ways, with the paths of tools/neo98_linux.cpp.
+    clipboard.to_guest = map_host_file;
+    clipboard.to_host = [&](const std::string &guest, std::string &host) {
+        if (guest.size() < 3 || guest[1] != ':') return false;
+        const char letter = char(HostVolume::Fold(guest[0]));
+        const auto root = roots.find(letter);
+        if (root == roots.end()) return false;
+        host = root->second;
+        std::string prefix = guest.substr(0, 2);
+        for (size_t at = 3; at < guest.size();)
+        {
+            size_t end = guest.find('\\', at);
+            if (end == std::string::npos) end = guest.size();
+            std::string part = guest.substr(at, end - at);
+            at = end + 1;
+            if (part.empty()) continue;
+            prefix += "\\" + part;
+            Volume::Entry entry;
+            if (Volume::Mounted(letter) && Volume::Mounted(letter)->Find(prefix.c_str(), entry)) part = entry.name;
+            if (part == ".." || part == ".") return false;
+            host += "/" + HostVolume::ToHost(part);
+        }
+        if (auto *drive = dynamic_cast<HostVolume::Drive *>(Volume::Mounted(letter)))
+            if (const std::string known = drive->HostFile(guest.c_str()); !known.empty()) host = known;
+        char real[PATH_MAX], base[PATH_MAX];
+        if (!realpath(host.c_str(), real) || !realpath(root->second.c_str(), base)) return false;
+        const auto relative = std::filesystem::path(real).lexically_relative(base);
+        if (relative.empty() || *relative.begin() == "..") return false;
+        host = real;
+        return true;
+    };
+    clipboard.Install();
     while (running && !session.Finished())
     {
         std::deque<Input> input;
@@ -494,6 +528,7 @@ int32 RunMachine(void *data)
             menu_changed = true;
         }
         if (menu_changed) SendState(arguments.window, menu);
+        clipboard.Pump();
         // Windows draws its pointer into its screen while the host's is hidden
         // over it (GuestView), as on Linux; off by default in User.
         User::ShowPointer(shared.pointer_in_guest && !last_console);
@@ -537,6 +572,7 @@ int32 RunMachine(void *data)
     }
     pause(false);
     release();
+    clipboard.Remove();
     shared.machine_running = false;
     if (session.app->Status() == X86::Application::Failed) fprintf(stderr, "%s\n", session.app->Error());
     if (reboot)
@@ -702,6 +738,7 @@ class MainWindow final : public BWindow
         AddChild(view);
         CenterOnScreen();
         view->MakeFocus();
+        be_clipboard->StartWatching(BMessenger(this));
     }
     void MessageReceived(BMessage *message) override
     {
@@ -739,6 +776,7 @@ class MainWindow final : public BWindow
         }
         case FrameReady: ShowFrame(); break;
         case MenuState: ShowState(message); break;
+        case B_CLIPBOARD_CHANGED: clipboard.Changed(); break;
         case StartFailed: Failed(message->GetString("text", "")); break;
         case ChooseMachine:
         {
