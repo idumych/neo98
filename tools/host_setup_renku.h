@@ -233,6 +233,9 @@ class Window final : public BWindow
             .End()
             .Add(scroll)
             .AddGroup(B_HORIZONTAL).AddGlue().Add(new BButton("Quit", new BMessage(B_QUIT_REQUESTED))).Add(start).End();
+        // Wide enough for the whole suggested destination (HIG: fields fit typical input).
+        target->CreateTextViewLayoutItem()->SetExplicitMinSize(
+            BSize(be_plain_font->StringWidth(target->Text()) + be_plain_font->StringWidth("mmm"), B_SIZE_UNSET));
         SetDefaultButton(start);
         ResizeToPreferred();
         CenterOnScreen();
