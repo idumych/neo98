@@ -21,6 +21,7 @@
 #include "host_settings_renku.h"
 #include "host_setup_renku.h"
 #include "host_seamless_renku.h"
+#include "host_vulkan_renku.h"
 #include "linux_session.h"
 #include "host_cd_image.h"
 #include "host_game_machine_renku.h"
@@ -80,6 +81,10 @@ struct Shared
     std::atomic<bool> frame_pending{false}, machine_running{false};
     std::atomic<bool> pointer_in_guest{false}; // the pointer is over the guest's screen
     std::atomic<bool> focused{true};           // the window has the keyboard
+    // Vulkan (tools/host_vulkan_renku.h): the GuestView shows the GPU's
+    // picture, which frame then has no pixels; and the view's size.
+    std::atomic<bool> gpu_shown{false};
+    std::atomic<int> view_width{640}, view_height{480};
 } shared;
 HostClipboardRenku::Clipboard clipboard;
 // Files dropped on the window or opened with Neo98 in Tracker: each is opened
@@ -190,6 +195,7 @@ struct Arguments
     char **argv;
     LinuxHost::Options options;
     BMessenger window;
+    BView *view = nullptr;  // the GuestView, for Vulkan's surface
     bool restart = false;
     std::vector<std::string> restart_arguments;
 };
@@ -221,6 +227,8 @@ int32 RunMachine(void *data)
     const auto &options = arguments.options;
     static HostAudio::Device audio;
     audio.Install();
+    RenkuVulkan::Presenter vulkan;
+    vulkan.Install(arguments.view);
     if (options.seamless) RenkuSeamless::Seamless::Prepare(options.seamless_taskbar);
     else
     {
@@ -301,6 +309,10 @@ int32 RunMachine(void *data)
     const void *last_console = nullptr;
     int last_width = 0, last_height = 0;
     auto last_present = std::chrono::steady_clock::now();
+    // NEO98_FRAME_STATS: pictures shown per second, and how many of them Vulkan presented.
+    const bool frame_stats = getenv("NEO98_FRAME_STATS") != nullptr;
+    unsigned shown_frames = 0, gpu_frames = 0;
+    auto stats_start = last_present;
     const auto pause = [&](bool value, const char *why = "the host") {
         if (paused == value) return;
         paused = value;
@@ -643,6 +655,7 @@ int32 RunMachine(void *data)
             reboot = exitwindows = !(flags & 9) || (flags & 2);
             running = false;
         }
+        vulkan.Enable(!menu.seamless);
         bool dirty = User::Render();
         int width = 0, height = 0;
         User::PixelsSize(width, height);
@@ -673,6 +686,7 @@ int32 RunMachine(void *data)
         else if (seamless.Hide(arguments.window)) dirty = seamless_dirty = true;
         if (dirty && pixels && width > 0 && height > 0 && now - last_present >= std::chrono::milliseconds(16))
         {
+            shared.gpu_shown = false;
             {
                 std::lock_guard<std::mutex> hold(shared.lock);
                 shared.frame.assign(pixels, pixels + size_t(width) * height);
@@ -681,6 +695,35 @@ int32 RunMachine(void *data)
             }
             if (!shared.frame_pending.exchange(true)) arguments.window.SendMessage(FrameReady);
             last_present = now;
+            ++shown_frames;
+        }
+        else if (dirty && !pixels && vulkan.Attached() && width > 0 && height > 0 &&
+                 now - last_present >= std::chrono::milliseconds(16))
+        {
+            if (vulkan.Present(shared.view_width, shared.view_height, width, height))
+            {
+                ++shown_frames, ++gpu_frames;
+                // The window learns the screen's size, for its own size and the pointer.
+                if (!shared.gpu_shown.exchange(true) || shared.width != width || shared.height != height)
+                {
+                    {
+                        std::lock_guard<std::mutex> hold(shared.lock);
+                        shared.frame.clear();
+                        shared.width = width;
+                        shared.height = height;
+                    }
+                    if (!shared.frame_pending.exchange(true)) arguments.window.SendMessage(FrameReady);
+                }
+            }
+            else last_serial = ~0ull;  // the CPU picture, next time round
+            last_present = now;
+        }
+        if (frame_stats && now - stats_start >= std::chrono::seconds(5))
+        {
+            const double seconds = std::chrono::duration<double>(now - stats_start).count();
+            fprintf(stderr, "NEO98 HOST frames %.1f/s (Vulkan %.1f/s) %dx%d\n", shown_frames / seconds, gpu_frames / seconds, width, height);
+            shown_frames = gpu_frames = 0;
+            stats_start = now;
         }
         if (paused || !session.app->SystemRunnable()) snooze(1000);
     }
@@ -735,8 +778,11 @@ class GuestView final : public BView
         SetEventMask(B_POINTER_EVENTS, 0);
     }
     std::unique_ptr<BBitmap> bitmap;
+    int canvas_width = 0, canvas_height = 0;  // the guest's screen
     void Draw(BRect) override
     {
+        // Vulkan's picture is the view's view bitmap (tools/host_vulkan_renku.h).
+        if (shared.gpu_shown) return;
         if (!bitmap) { FillRect(Bounds()); return; }
         // Black bars beside or above the picture where the screen has
         // another shape than the guest's, as the Linux host letterboxes.
@@ -751,8 +797,8 @@ class GuestView final : public BView
     BRect Picture() const
     {
         const BRect view = Bounds();
-        if (!bitmap) return view;
-        const float cw = bitmap->Bounds().Width() + 1, ch = bitmap->Bounds().Height() + 1;
+        if (!canvas_width) return view;
+        const float cw = canvas_width, ch = canvas_height;
         const float vw = view.Width() + 1, vh = view.Height() + 1;
         const float factor = std::min(vw / cw, vh / ch);
         const float w = std::round(cw * factor), h = std::round(ch * factor);
@@ -765,10 +811,15 @@ class GuestView final : public BView
         static const BCursor none(B_CURSOR_ID_NO_CURSOR);
         // Once there is a screen: the view keeps the cursor it is given,
         // and the pointer may well be inside already when the first frame comes.
-        if (bitmap && !cursor_hidden) { SetViewCursor(&none); cursor_hidden = true; }
+        if (canvas_width && !cursor_hidden) { SetViewCursor(&none); cursor_hidden = true; }
         if (transit == B_ENTERED_VIEW || transit == B_INSIDE_VIEW) shared.pointer_in_guest = true;
         else if (transit == B_EXITED_VIEW || transit == B_OUTSIDE_VIEW) shared.pointer_in_guest = false;
         Pointer(where);
+    }
+    void FrameResized(float width, float height) override
+    {
+        shared.view_width = int(width) + 1;
+        shared.view_height = int(height) + 1;
     }
     void MouseDown(BPoint where) override { MakeFocus(); Pointer(where); }
     void MouseUp(BPoint where) override { Pointer(where); }
@@ -788,10 +839,10 @@ class GuestView final : public BView
     bool cursor_hidden = false;
     void Pointer(BPoint where)
     {
-        if (!bitmap) return;
+        if (!canvas_width) return;
         uint32 held = 0;
         if (const BMessage *message = Window()->CurrentMessage()) held = uint32(message->GetInt32("buttons", 0));
-        const BRect canvas = bitmap->Bounds(), view = Picture();
+        const BRect canvas(0, 0, canvas_width - 1, canvas_height - 1), view = Picture();
         const int x = std::clamp(int((where.x - view.left) * (canvas.Width() + 1) / (view.Width() + 1)), 0, int(canvas.Width()));
         const int y = std::clamp(int((where.y - view.top) * (canvas.Height() + 1) / (view.Height() + 1)), 0, int(canvas.Height()));
         Queue({Input::Mouse, x, y, int(held & 7)});
@@ -880,6 +931,7 @@ class MainWindow final : public BWindow
         ResizeTo(639, bar_height + 479);
         view = new GuestView(BRect(0, bar_height, 639, bar_height + 479));
         AddChild(view);
+        arguments.view = view;
         // Where it was last, if that is still on the screen.
         BPoint last;
         if (sscanf(RenkuSettings::window.c_str(), "%f,%f", &last.x, &last.y) == 2 && BScreen(this).Frame().Contains(last))
@@ -1129,8 +1181,8 @@ class MainWindow final : public BWindow
     // The window follows the guest's screen, `scale` points per canvas pixel.
     void FitToFrame()
     {
-        if (fullscreen || !view->bitmap) return;
-        const BRect canvas = view->bitmap->Bounds();
+        if (fullscreen || !view->canvas_width) return;
+        const BRect canvas(0, 0, view->canvas_width - 1, view->canvas_height - 1);
         const float width = (canvas.Width() + 1) * scale, height = (canvas.Height() + 1) * scale;
         if (Bounds().Width() + 1 != width || Bounds().Height() + 1 != bar_height + height)
             ResizeTo(width - 1, bar_height + height - 1);
@@ -1139,20 +1191,24 @@ class MainWindow final : public BWindow
     void ShowFrame()
     {
         shared.frame_pending = false;
-        int width, height;
+        bool picture = false;
         {
             std::lock_guard<std::mutex> hold(shared.lock);
-            width = shared.width;
-            height = shared.height;
-            if (!view->bitmap || int(view->bitmap->Bounds().Width()) + 1 != width ||
-                int(view->bitmap->Bounds().Height()) + 1 != height)
-                view->bitmap.reset(new BBitmap(BRect(0, 0, width - 1, height - 1), B_RGB32));
-            auto *bits = static_cast<uint8 *>(view->bitmap->Bits());
-            for (int row = 0; row < height; ++row)
-                memcpy(bits + size_t(row) * view->bitmap->BytesPerRow(), &shared.frame[size_t(row) * width], size_t(width) * 4);
+            const int width = view->canvas_width = shared.width;
+            const int height = view->canvas_height = shared.height;
+            // An empty frame: Vulkan shows the picture, this learns its size.
+            if ((picture = !shared.frame.empty()))
+            {
+                if (!view->bitmap || int(view->bitmap->Bounds().Width()) + 1 != width ||
+                    int(view->bitmap->Bounds().Height()) + 1 != height)
+                    view->bitmap.reset(new BBitmap(BRect(0, 0, width - 1, height - 1), B_RGB32));
+                auto *bits = static_cast<uint8 *>(view->bitmap->Bits());
+                for (int row = 0; row < height; ++row)
+                    memcpy(bits + size_t(row) * view->bitmap->BytesPerRow(), &shared.frame[size_t(row) * width], size_t(width) * 4);
+            }
         }
         FitToFrame();
-        view->Invalidate();
+        if (picture) view->Invalidate();
     }
     void Failed(const std::string &text)
     {

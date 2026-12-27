@@ -15,7 +15,9 @@
 #                                     Python 3 (from HaikuPorts on Renku OS)
 #   boot/post-install, pre-uninstall  the file types of Windows (setmime)
 #   documentation/packages/neo98      COPYING, THIRD_PARTY.md, LICENSES
-# No Unicorn: the direct build doesn't link it.
+# No Unicorn: the direct build doesn't link it. It links the Vulkan loader
+# (lib:libvulkan); 3D also wants a driver (mesa_lavapipe, RenkuOSPorts' with
+# VK_RENKU_surface for the picture) and HaikuPorts' shaderc for shaders.
 set -eu
 cd "$(dirname "$0")/../.."
 ROOT=$(pwd)
