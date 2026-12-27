@@ -70,6 +70,7 @@ struct Shared
     std::vector<uint32_t> frame;
     int width = 0, height = 0;
     std::atomic<bool> frame_pending{false}, machine_running{false};
+    std::atomic<bool> pointer_in_guest{false}; // the pointer is over the guest's screen
 } shared;
 void Queue(Input input)
 {
@@ -385,6 +386,9 @@ int32 RunMachine(void *data)
                 cdrom_letter = 0;
             }
         }
+        // Windows draws its pointer into its screen while the host's is hidden
+        // over it (GuestView), as on Linux; off by default in User.
+        User::ShowPointer(shared.pointer_in_guest && !last_console);
         if (!paused) session.app->Pump(8);
         // Windows ended: by ExitWindowsEx (the hook) or with its shell, as on Linux.
         unsigned end_flags = 0, end_code = 0;
@@ -474,7 +478,11 @@ class GuestView final : public BView
     void MouseMoved(BPoint where, uint32 transit, const BMessage *) override
     {
         static const BCursor none(B_CURSOR_ID_NO_CURSOR);
-        if (transit == B_ENTERED_VIEW && bitmap) SetViewCursor(&none);
+        // Once there is a screen: the view keeps the cursor it is given,
+        // and the pointer may well be inside already when the first frame comes.
+        if (bitmap && !cursor_hidden) { SetViewCursor(&none); cursor_hidden = true; }
+        if (transit == B_ENTERED_VIEW || transit == B_INSIDE_VIEW) shared.pointer_in_guest = true;
+        else if (transit == B_EXITED_VIEW || transit == B_OUTSIDE_VIEW) shared.pointer_in_guest = false;
         Pointer(where);
     }
     void MouseDown(BPoint where) override { MakeFocus(); Pointer(where); }
@@ -492,6 +500,7 @@ class GuestView final : public BView
     }
 
   private:
+    bool cursor_hidden = false;
     void Pointer(BPoint where)
     {
         if (!bitmap) return;
@@ -540,9 +549,11 @@ class MainWindow final : public BWindow
         AddChild(bar);
         bar->ResizeToPreferred();
         bar_height = bar->Bounds().Height() + 1;
+        // The window first, then the view that follows its size: added
+        // before, the view would keep the menu bar's height as extra rows.
+        ResizeTo(639, bar_height + 479);
         view = new GuestView(BRect(0, bar_height, 639, bar_height + 479));
         AddChild(view);
-        ResizeTo(639, bar_height + 479);
         CenterOnScreen();
         view->MakeFocus();
     }
