@@ -239,10 +239,14 @@ class Seamless
         for (const auto &event : taken)
         {
             const unsigned h = event.guest;
+            if (getenv("NEO98_SEAMLESS_TRACE"))
+                fprintf(stderr, "NEO98 seamless event %s hwnd=%x\n",
+                        (const char *[]){"activated", "deactivated", "close", "minimize", "restore"}[event.kind], h);
             switch (event.kind)
             {
             case Event::Activated:
                 focused = h;
+                order.clear(); // stacked again after the guest's answer
                 X86::Application::HostActivation(true);
                 // Deskbar brings back a minimized window by activating it.
                 if (User::Style(h) & 0x20000000u) User::PostMessage(h, 0x112, 0xf120, 0); // SC_RESTORE
@@ -349,7 +353,7 @@ class Seamless
             if (!present.count(it->first))
             {
                 fprintf(stderr, "NEO98 seamless close hwnd=%x\n", it->first);
-                if (focused == it->first) { focused = 0; X86::Application::HostActivation(false); }
+                if (focused == it->first) focused = 0;
                 Quit(it->second);
                 it = windows.erase(it);
             }
@@ -364,6 +368,28 @@ class Seamless
             {
                 found->second->Activate(true);
                 found->second->Unlock();
+            }
+        }
+        // And the BWindows lie in the guest's order: one activated on the
+        // Renku side that the guest did not bring to the front (or not
+        // yet) goes back behind the windows that cover it there.
+        std::vector<unsigned> stack;
+        // Only the normal windows: the floating ones keep above them anyway,
+        // and one sent behind a floating window loses the keyboard.
+        for (const auto &item : items)
+            if (!item.minimized && windows.count(item.id) && windows[item.id]->Feel() == B_NORMAL_WINDOW_FEEL)
+                stack.push_back(item.id);
+        if (stack != order)
+        {
+            order = stack;
+            for (size_t i = 1; i < stack.size(); ++i)
+            {
+                ItemWindow *window = windows[stack[i]];
+                if (window->Lock())
+                {
+                    window->SendBehind(windows[stack[i - 1]]);
+                    window->Unlock();
+                }
             }
         }
         Pointer();
@@ -384,6 +410,7 @@ class Seamless
         windows.clear();
         items.clear();
         mask = {};
+        order.clear();
         if (shown) User::SetHostHiddenWindow(0);
         shown = false;
         foreground = focused = 0;
@@ -398,6 +425,7 @@ class Seamless
     HostSeamless::Mask mask;
     std::vector<HostSeamless::Item> items;
     std::vector<unsigned> picture;
+    std::vector<unsigned> order; // the guest's windows with a BWindow, front to back, as last stacked
     unsigned foreground = 0, focused = 0;
     bool shown = false;
     std::unique_ptr<BCursor> cursor;
