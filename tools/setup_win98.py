@@ -480,7 +480,7 @@ def seen(title, visible):
         return False
     import difflib
     words, count = visible.split(), len(title.split())
-    return any(difflib.SequenceMatcher(None, title, " ".join(words[i:i + count])).ratio() >= 0.8
+    return any(difflib.SequenceMatcher(None, title, " ".join(words[i:i + count])).ratio() >= 0.85
                for i in range(len(words) - count + 1))
 
 
