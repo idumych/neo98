@@ -818,7 +818,7 @@ class MainWindow final : public BWindow
         machine->AddItem(Item("Write crash report", Action::Report));
         bar->AddItem(machine);
         auto *view_menu = new BMenu("View");
-        view_menu->AddItem(fullscreen_item = Item("Fullscreen", Action::Fullscreen));
+        view_menu->AddItem(fullscreen_item = Item("Full screen", Action::Fullscreen));
         fullscreen_item->SetShortcut('F', B_COMMAND_KEY | B_SHIFT_KEY);
         view_menu->AddItem(seamless_item = Item("Seamless", Action::Seamless));
         seamless_item->SetShortcut('S', B_COMMAND_KEY | B_SHIFT_KEY);
