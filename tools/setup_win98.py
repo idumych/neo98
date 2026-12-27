@@ -330,10 +330,6 @@ RUNDLL32.EXE USER.EXE,ExitWindows
 '''), "::/Neo98/FINISH.BAT", scratch)
 
 
-class NvmmStalled(RuntimeError):
-    """The PC under NVMM did not reach DOS; QEMU's translator takes over."""
-
-
 accel_choice = None
 
 
@@ -596,17 +592,9 @@ class SetupPreview:
 
 
 def run_setup(iso, disk, floppy, work, timeout, resume=False, preview=None, bootstrap=False):
-    global accel_choice
     live = SetupPreview(work / "monitor.sock", work, preview)
     try:
-        try:
-            return _run_setup(iso, disk, floppy, work, timeout, resume, live, bootstrap)
-        except NvmmStalled:
-            # NVMM under nested virtualisation can start a PC that never runs;
-            # nothing reached the disk before DOS, so the run starts over.
-            print("setup: NVMM did not start the PC; using QEMU's translator", flush=True)
-            accel_choice = "tcg"
-            return _run_setup(iso, disk, floppy, work, timeout, resume, live, bootstrap)
+        return _run_setup(iso, disk, floppy, work, timeout, resume, live, bootstrap)
     finally:
         live.close()
 
@@ -664,9 +652,15 @@ def _run_setup(iso, disk, floppy, work, timeout, resume, live, bootstrap=False):
     seen = (set(MILESTONES) - {"NEO98_SETUP_COMPLETE"}) if resume else set()
     next_screen_check = 10
     completed_at = None
-    for boot in range(8):
+    global accel_choice
+    boot = -1
+    while boot < 7:
+        boot += 1
         live.reset()
         handled_dialogs = {}
+        # NVMM under nested virtualisation can start a PC that never runs:
+        # the screen stays as QEMU drew it. Nothing reached the disk then.
+        first_screen, moved, stalled = None, False, False
         if time.monotonic() - started >= timeout:
             raise RuntimeError(f"Windows Setup timed out after {timeout}s; see {serial}")
         # QEMU can stop delivering interrupts after a Win98 soft reboot.
@@ -675,6 +669,7 @@ def _run_setup(iso, disk, floppy, work, timeout, resume, live, bootstrap=False):
         serial.unlink(missing_ok=True)
         monitor.unlink(missing_ok=True)
         boot_floppy = floppy if boot == 0 and not resume else None
+        boot_started = time.monotonic()
         with qemu_log.open("ab") as log:
             process = subprocess.Popen(qemu_args(iso, disk, boot_floppy, serial, monitor),
                                        stdout=log, stderr=subprocess.STDOUT)
@@ -699,6 +694,13 @@ def _run_setup(iso, disk, floppy, work, timeout, resume, live, bootstrap=False):
                         read_serial()
                         break
                     live.frame()
+                    if accelerator() == "nvmm" and not moved:
+                        shown = live.screen.read_bytes() if live.screen.is_file() else None
+                        first_screen = first_screen or shown
+                        moved = bool(shown) and shown != first_screen
+                        if not moved and time.monotonic() - boot_started > 60:
+                            stalled = True
+                            break
                     elapsed = time.monotonic() - started
                     if "NEO98_SETUP_START" in seen and elapsed >= next_screen_check:
                         handle_setup_dialog(monitor, screen, handled_dialogs)
@@ -711,8 +713,6 @@ def _run_setup(iso, disk, floppy, work, timeout, resume, live, bootstrap=False):
                                    if allocated < DISK_BYTES // (1024 * 1024) else "")
                         print(f"setup: {int(elapsed // 60)} min elapsed{written}", flush=True)
                         next_report += 60
-                    if "NEO98_DOS_BOOT" not in seen and elapsed > 60 and accelerator() == "nvmm" and not resume:
-                        raise NvmmStalled("NVMM did not reach DOS")
                     if "NEO98_DOS_BOOT" not in seen and elapsed > 180:
                         raise RuntimeError(f"DOS did not boot; see {qemu_log}")
                     if "NEO98_SETUP_START" not in seen and elapsed > 600:
@@ -749,6 +749,11 @@ def _run_setup(iso, disk, floppy, work, timeout, resume, live, bootstrap=False):
                         process.kill()
                         process.wait(timeout=1)
                     monitor.unlink(missing_ok=True)
+        if stalled:
+            print("setup: NVMM did not run the PC; using QEMU's translator", flush=True)
+            accel_choice = "tcg"
+            boot -= 1
+            continue
         if "NEO98_SETUP_COMPLETE" in seen:
             break
         bootstrap_reboot = bootstrap and boot == 0 and "NEO98_SYS_OK" in seen
