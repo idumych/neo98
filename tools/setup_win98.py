@@ -441,6 +441,53 @@ class OCRProcesses:
                 self.process.kill()
 
 
+def legacy_ocr():
+    """Whether tesseract is 3.x (HaikuPorts' on Renku OS): no LSTM engine, so
+    it reads Setup's 640x480 screen only at twice the size, and with slips
+    ("user lnlormation") that need a loose match (seen)."""
+    global legacy_ocr_answer
+    if legacy_ocr_answer is None:
+        try:
+            version = subprocess.run(("tesseract", "--version"), capture_output=True, text=True,
+                                     stdin=subprocess.DEVNULL, timeout=20)
+            legacy_ocr_answer = (version.stdout + version.stderr).lower().startswith("tesseract 3.")
+        except (OSError, subprocess.TimeoutExpired):
+            legacy_ocr_answer = False
+    return legacy_ocr_answer
+
+
+legacy_ocr_answer = None
+
+
+def enlarge(screen):
+    """The PPM screen at twice its size, each pixel four times."""
+    data = screen.read_bytes()
+    match = re.match(rb"P6\s+(\d+)\s+(\d+)\s+255\s", data)
+    if not match:
+        return
+    width, height = map(int, match.groups())
+    pixels = data[match.end():]
+    stride = width * 3
+    rows = []
+    for y in range(height):
+        row = pixels[y * stride:(y + 1) * stride]
+        wide = b"".join(row[x:x + 3] * 2 for x in range(0, stride, 3))
+        rows += (wide, wide)
+    screen.write_bytes(b"P6\n%d %d\n255\n" % (width * 2, height * 2) + b"".join(rows))
+
+
+def seen(title, visible):
+    """Whether OCR text shows `title`; with tesseract 3, also nearly."""
+    if title in visible:
+        return True
+    if not legacy_ocr():
+        return False
+    import difflib
+    words, count = visible.split(), len(title.split())
+    return any(difflib.SequenceMatcher(None, title, " ".join(words[i:i + count])).ratio() >= 0.8
+               for i in range(len(words) - count + 1))
+
+
 def screen_text(monitor, screen, ocr_processes=None):
     if isinstance(monitor, SetupPreview):
         return monitor.text()
@@ -450,6 +497,8 @@ def screen_text(monitor, screen, ocr_processes=None):
             capture_screen(monitor, screen)
         if not screen.is_file():
             return ""
+        if legacy_ocr():
+            enlarge(screen)
         reads = []
         ocr_processes = ocr_processes or OCRProcesses()
         for options in ((), ("--psm", "6")):
@@ -587,7 +636,7 @@ def handle_setup_dialog(monitor, screen, handled):
                           "Check it and click Install again.")
     dialogs = LANGUAGES[language]["dialogs"]
     for title, keys, label in dialogs:
-        if title not in visible:
+        if not seen(title, visible):
             continue
         if title in handled:
             last, attempts = handled[title]
