@@ -3,13 +3,18 @@
 // tools/neo98_linux.cpp: Windows ended for it (the session end with
 // X86::Application::SessionExitToDos), the host starts again with the
 // program alone (NEO98_DOS_MODE, NEO98_DOS_MODE_COMMAND), and when that has
-// ended Windows boots again.
+// ended Windows boots again. And the DOS program settings the HostMenu asks
+// for (Action::DosSettings), as there. (The host includes src/x86_app.h with
+// its private members open.)
 #pragma once
 #include "../src/dos_vm.h"
+#include "../src/user.h"
 #include "../src/x86_app.h"
 #include "linux_session.h"
 #include <cstdio>
 #include <cstdlib>
+#include <functional>
+#include <string>
 
 namespace RenkuDosMode
 {
@@ -46,5 +51,23 @@ inline bool End(LinuxHost::Session &session, bool exitwindows, unsigned code, bo
     printf("NEO98 HOST MS-DOS mode ends; Windows starts again\n");
     fflush(stdout);
     return true;
+}
+// The property sheet of the DOS program `path` (a host file, or a guest path
+// such as C:\GAME.EXE; empty: the DOS window in front). `map` gives a host
+// file its guest path, mounting its folder when needed.
+inline void Settings(X86::Application &app, std::string path,
+                     const std::function<bool(const std::string &, std::string &)> &map)
+{
+    const unsigned owner = User::GetForegroundWindow();
+    const char *active = X86::Application::DosSettingsPath(owner);
+    if (path.empty() && active) path = active;
+    if (path.empty()) return;
+    if (path.size() < 2 || path[1] != ':')
+    {
+        std::string guest;
+        if (!map(path, guest)) return;
+        path = guest;
+    }
+    app.RequestDosSettings(path.c_str(), active && path == active ? owner : 0);
 }
 } // namespace RenkuDosMode

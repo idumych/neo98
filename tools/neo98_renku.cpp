@@ -498,6 +498,7 @@ int32 RunMachine(void *data)
                 }
             }
             else if (request.action == Action::CtrlAltDelete) X86::Application::RequestCtrlAltDelete();
+            else if (request.action == Action::DosSettings) RenkuDosMode::Settings(*session.app, request.path, map_host_file);
             else if (request.action == Action::Report) session.Report("host-request");
             else if (request.action == Action::GameList)
             {
