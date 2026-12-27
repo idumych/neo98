@@ -47,6 +47,24 @@ unsigned char *WindowStorage(unsigned address, unsigned size)
     }
     const unsigned long long first = address & ~0xffffull,
                              last = ((unsigned long long)address + size + 0xffff) & ~0xffffull;
+#if defined(__HAIKU__) && defined(__x86_64__)
+    // Renku OS: a shared memory file holds its whole size in RAM from
+    // ftruncate on, so the one 4 GiB file of Linux cannot be made. Each run
+    // of 64 KiB granules a block first uses gets a file of its own instead.
+    // shortcut: a block over two such files is copied, not shared, by the
+    // native engine (DirectCpu::MapHost), as all of them were before.
+    static unsigned char backed[(1ull << 32) >> 19];
+    const auto has = [](unsigned long long at) { return backed[at >> 19] & (1u << ((at >> 16) & 7)); };
+    if (ProcessCpuBackend() == CpuBackend::Native)
+        for (unsigned long long at = first; at < last;)
+        {
+            unsigned long long end = at;
+            while (end < last && !has(end)) end += 0x10000;
+            if (end > at && !LinuxSharedMemory::Allocate(end - at, session_window + at)) return nullptr;
+            for (; at < end; at += 0x10000) backed[at >> 19] |= 1u << ((at >> 16) & 7);
+            if (at < last) at += 0x10000;
+        }
+#endif
     if (mprotect(session_window + first, last - first, PROT_READ | PROT_WRITE)) return nullptr;
     memset(session_window + address, 0, size);
     return session_window + address;
