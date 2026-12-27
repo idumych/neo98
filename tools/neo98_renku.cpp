@@ -763,6 +763,10 @@ class Neo98App final : public BApplication
 };
 }
 
+#if defined(NEO98_NO_UNICORN)
+extern "C" bool neo98_direct_reserve(); // tools/host_direct_cpu_renku.inc
+#endif
+
 int main(int argc, char **argv)
 {
     LinuxHost::Options options;
@@ -774,6 +778,11 @@ int main(int argc, char **argv)
     for (int i = 1; i < argc; ++i) named |= !strcmp(argv[i], "--drive-c") || !strcmp(argv[i], "--system-tree");
     if (const std::string path = MachinePath(); !named && !path.empty()) setenv("NEO98_WIN98_ROOT", path.c_str(), 1);
     Arguments arguments{argc, argv, options};
+#if defined(NEO98_NO_UNICORN)
+    // The direct engine's 4 GiB of guest addresses, before the Interface Kit
+    // puts its shared memory there.
+    if (!neo98_direct_reserve()) fprintf(stderr, "The guest's address range could not be reserved.\n");
+#endif
     {
         Neo98App app(arguments);
         app.Run();

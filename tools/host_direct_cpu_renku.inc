@@ -235,3 +235,13 @@ extern "C" void neo98_direct_signal(int signal, siginfo_t *info, void *context)
         live = nullptr;
     neo98_direct_handle_signal(signal, info, context, live);
 }
+// The guest's addresses for neo98-host, taken before its BApplication: the
+// Interface Kit reserves 128 MiB from 0x60000000 up for the memory it shares
+// with app_server, which then lies in the guest's 4 GiB, and the arena's
+// reservation of them fails. Taken first, the Kit's areas go above them.
+// (A kernel that keeps the low 4 GiB free, RenkuOS #2266, does that too.)
+extern "C" bool neo98_direct_reserve()
+{
+    std::lock_guard<std::recursive_mutex> lock(Arena().mutex);
+    return Arena().Initialize();
+}
