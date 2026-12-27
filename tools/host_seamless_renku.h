@@ -239,6 +239,8 @@ class Seamless
                !User::ExclusiveMode();
     }
     bool Shown() const { return shown; }
+    // No guest window has a BWindow: nothing to click for Shift+Alt+S.
+    bool Empty() const { return windows.empty(); }
 
     // What the windows did, given to the guest. Machine thread.
     void Pump()

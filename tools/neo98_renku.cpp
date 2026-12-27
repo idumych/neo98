@@ -284,6 +284,10 @@ int32 RunMachine(void *data)
                                       [](int x, int y, unsigned held) { Queue({Input::Mouse, x, y, int(held)}); },
                                       [](int delta) { Queue({Input::Wheel, delta}); }, [] { Queue({Input::Release}); }});
     bool seamless_dirty = true;
+    std::chrono::steady_clock::time_point seamless_empty{}; // since when the view has shown no window
+    // Seamless from the start: Windows boots and its first program opens
+    // with no window to show for a while; waited for longer, until then.
+    bool seamless_starting = options.seamless;
     std::map<unsigned, UsbKeys::Key> held; // by USB usage
     unsigned buttons = 0;
     bool running = true, reboot = false, exitwindows = false, paused = false, auto_paused = false, quit = false;
@@ -445,6 +449,7 @@ int32 RunMachine(void *data)
                 // screen becomes the Renku screen, or the registry's size
                 // again, with the screen's size a mode.
                 menu.seamless = !menu.seamless;
+                seamless_starting = false;
                 if (menu.seamless) menu.fullscreen = false;
                 const BRect screen = BScreen().Frame();
                 X86::Application::SetHostDisplay(menu.seamless ? int(screen.Width()) + 1 : 0,
@@ -697,6 +702,17 @@ int32 RunMachine(void *data)
             dirty = false;
         }
         else if (seamless.Hide(arguments.window)) dirty = seamless_dirty = true;
+        // With no Windows window left there is nothing to give Shift+Alt+S to,
+        // and nothing on the screen: back to the main window, which also saves
+        // seamless off. The wait lets one window close as the next opens.
+        if (seamless.Shown() && !seamless.Empty()) seamless_starting = false;
+        if (!seamless.Shown() || !seamless.Empty()) seamless_empty = {};
+        else if (seamless_empty == std::chrono::steady_clock::time_point{}) seamless_empty = now;
+        else if (now - seamless_empty >= std::chrono::seconds(seamless_starting ? 30 : 2))
+        {
+            HostMenu::Post({HostMenu::Action::Seamless});
+            seamless_empty = {};
+        }
         if (dirty && pixels && width > 0 && height > 0 && now - last_present >= std::chrono::milliseconds(16))
         {
             shared.gpu_shown = false;
