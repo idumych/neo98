@@ -76,6 +76,14 @@ struct Shared
     std::atomic<bool> focused{true};           // the window has the keyboard
 } shared;
 HostClipboardRenku::Clipboard clipboard;
+// Files dropped on the window or opened with Neo98 in Tracker: each is opened
+// in Windows, as SDL_DROPFILE is on Linux (docs/DRAG-AND-DROP.md).
+void OpenRefs(const BMessage *message)
+{
+    entry_ref ref;
+    for (int32 i = 0; message->FindRef("refs", i, &ref) == B_OK; ++i)
+        if (BPath path(&ref); path.InitCheck() == B_OK) HostMenu::Post({HostMenu::Action::Open, 0, path.Path()});
+}
 void Queue(Input input)
 {
     std::lock_guard<std::mutex> hold(shared.lock);
@@ -777,6 +785,10 @@ class MainWindow final : public BWindow
         case FrameReady: ShowFrame(); break;
         case MenuState: ShowState(message); break;
         case B_CLIPBOARD_CHANGED: clipboard.Changed(); break;
+        case B_SIMPLE_DATA:
+            if (message->WasDropped() && message->HasRef("refs")) { OpenRefs(message); Activate(); break; }
+            BWindow::MessageReceived(message);
+            break;
         case StartFailed: Failed(message->GetString("text", "")); break;
         case ChooseMachine:
         {
@@ -1006,6 +1018,7 @@ class Neo98App final : public BApplication
         machine = spawn_thread(RunMachine, "neo98 machine", B_NORMAL_PRIORITY, &arguments);
         resume_thread(machine);
     }
+    void RefsReceived(BMessage *message) override { OpenRefs(message); }
     void AboutRequested() override
     {
         auto *about = new BAboutWindow("Neo98", AppSignature);
