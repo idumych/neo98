@@ -12,7 +12,7 @@
 #   apps/Neo98/libdosbox-pure.so      the DOS machine (tools/host_dos_renku.h finds it there)
 #   bin/neo98, data/deskbar/menu/Applications/Neo98   links to the app
 #   data/neo98/setup/tools            the setup scripts, as in the Linux package; they need
-#                                     Python 3, which Renku OS's repositories lack so far
+#                                     Python 3 (from HaikuPorts on Renku OS)
 #   boot/post-install, pre-uninstall  the file types of Windows (setmime)
 #   documentation/packages/neo98      COPYING, THIRD_PARTY.md, LICENSES
 # No Unicorn: the direct build doesn't link it.

@@ -159,6 +159,10 @@ build/Neo98.AppDir/AppRun
 
 This builds the same package as the release, in `build/Neo98.AppDir`.
 
+### Renku OS
+
+A port to Renku OS x86_64 is in progress: see [docs/RENKU.md](docs/RENKU.md).
+
 [docs/BUILDING.md](docs/BUILDING.md) has the details, including running Neo98 from the command line. [ARCHITECTURE.md](ARCHITECTURE.md) explains how Neo98 works inside, and [docs/ARM64-APPS.md](docs/ARM64-APPS.md) shows how to write native ARM64 programs for it.
 
 ## License
