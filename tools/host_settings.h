@@ -49,6 +49,9 @@
 #ifdef __APPLE__
 #include <mach-o/dyld.h>
 #endif
+#ifdef __HAIKU__
+#include <image.h>
+#endif
 #include <string>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -363,6 +366,14 @@ inline std::string Executable()
     uint32_t size = sizeof raw;
     if (_NSGetExecutablePath(raw, &size))
         return std::string();
+#elif defined(__HAIKU__)
+    // Renku has no /proc: the path of the team's program image.
+    image_info info;
+    int32 cookie = 0;
+    raw[0] = 0;
+    while (get_next_image_info(B_CURRENT_TEAM, &cookie, &info) == B_OK)
+        if (info.type == B_APP_IMAGE) { snprintf(raw, sizeof raw, "%s", info.name); break; }
+    if (!raw[0]) return {};
 #else
     const ssize_t size = readlink("/proc/self/exe", raw, sizeof raw - 1);
     if (size < 0) return {};

@@ -19,6 +19,7 @@
 #include "host_menu_renku.h"
 #include "linux_session.h"
 #include "host_cd_image.h"
+#include "host_game_machine_renku.h"
 #include <AboutWindow.h>
 #include <Application.h>
 #include <Bitmap.h>
@@ -781,6 +782,8 @@ extern "C" bool neo98_direct_reserve(); // tools/host_direct_cpu_renku.inc
 int main(int argc, char **argv)
 {
     LinuxHost::Options options;
+    if (const int code = RenkuGameMachine::Command(argc, argv); code >= 0) return code;
+    if (!RenkuGameMachine::Prepare(argc, argv, options)) return 2;
     if (!LinuxHost::Parse(argc, argv, options)) { LinuxHost::Help(true); return 2; }
     if (options.help) { LinuxHost::Help(true); return 0; }
     // Drive C: from the settings when neither the command line nor the
