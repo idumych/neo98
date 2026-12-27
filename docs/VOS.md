@@ -49,7 +49,7 @@ The release package is built by `.github/workflows/deb.yml` in a Debian trixie c
 against V\OS's link-time SDK:
 
 ```sh
-sudo apt install build-essential python3 git curl glslang-tools libvulkan-dev libx11-dev zlib1g-dev attr
+sudo apt install build-essential clang llvm lld python3 git curl glslang-tools libvulkan-dev libx11-dev zlib1g-dev attr
 sh tools/vos-sdk/make-sdk.sh .vos-sdk     # V\OS's headers and libraries, from repo.v-os.dev
 . .vos-sdk/sdk/env.sh
 python3 tools/vos_app.py                  # build/vos/neo98-host and libdosbox-pure.so
