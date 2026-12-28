@@ -2,7 +2,9 @@
 // Back host service pages with a file so native guest processes map the
 // same physical bytes, including allocations made after their fork.
 #pragma once
-#if (defined(__linux__) || defined(__HAIKU__)) && defined(__x86_64__)
+// Linux on any processor (the saved states of the runtime use it; VitruvianOS
+// arm64), Renku OS on x86_64.
+#if defined(__linux__) || (defined(__HAIKU__) && defined(__x86_64__))
 #include <cstdint>
 #if defined(__HAIKU__)
 // Renku OS: memfd_create is a file of the ramfs behind shm_open there.
