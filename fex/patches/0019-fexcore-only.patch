@@ -1,0 +1,32 @@
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -36,6 +36,9 @@
+ option(ENABLE_GLIBC_ALLOCATOR_HOOK_FAULT "Enables glibc memory allocation hooking with fault for CI testing")
+ option(USE_PDB_DEBUGINFO "Build debug info in PDB format" FALSE)
+ option(BUILD_STEAM_SUPPORT "Enable Steam integration" FALSE)
++# NEO98: only FEXCore and its libraries, for an embedder on Linux; the
++# frontends under Source/ need submodules the pins leave out.
++option(NEO98_FEXCORE_ONLY "Configure FEXCore without the frontends" FALSE)
+ 
+ set(X86_32_TOOLCHAIN_FILE "${CMAKE_CURRENT_SOURCE_DIR}/Data/CMake/toolchain_x86_32.cmake" CACHE FILEPATH "Toolchain file for the (cross-)compiler targeting i686")
+ set(X86_64_TOOLCHAIN_FILE "${CMAKE_CURRENT_SOURCE_DIR}/Data/CMake/toolchain_x86_64.cmake" CACHE FILEPATH "Toolchain file for the (cross-)compiler targeting x86_64")
+@@ -617,16 +620,16 @@
+ add_subdirectory(CodeEmitter/)
+ add_subdirectory(FEXCore/)
+ 
+-if (ARCHITECTURE_arm64 AND NOT MINGW AND NOT BUILD_STEAM_SUPPORT AND NOT APPLE)
++if (ARCHITECTURE_arm64 AND NOT MINGW AND NOT BUILD_STEAM_SUPPORT AND NOT APPLE AND NOT NEO98_FEXCORE_ONLY)
+   # Binfmt_misc files must be installed prior to Source/ installs
+   add_subdirectory(Data/binfmts/)
+ endif()
+ 
+-if (NOT APPLE)
++if (NOT APPLE AND NOT NEO98_FEXCORE_ONLY)
+ add_subdirectory(Source/)
+ endif()
+ 
+-if (NOT BUILD_STEAM_SUPPORT AND NOT APPLE)
++if (NOT BUILD_STEAM_SUPPORT AND NOT APPLE AND NOT NEO98_FEXCORE_ONLY)
+   add_subdirectory(Data/AppConfig/)
+ endif()
+ 

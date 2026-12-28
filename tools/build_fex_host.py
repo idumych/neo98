@@ -67,6 +67,9 @@ def cmake_arguments():
             # Plain objects, not LTO bitcode: every runner links FEXCore, and
             # bitcode ties the link to the exact LLVM that compiled it.
             '-DENABLE_LTO=OFF',
+            # Linux: FEXCore without FEX's own frontends (Source/), whose
+            # submodules the pins leave out (patch 0019; macOS skips them too).
+            *([] if DARWIN else ['-DNEO98_FEXCORE_ONLY=ON']),
             *([f'-DCMAKE_CXX_FLAGS={flags}'] if flags else [])]
 
 
