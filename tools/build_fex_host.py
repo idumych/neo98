@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-2.0-or-later
-"""Build the pinned FEXCore for the macOS arm64 host, with the NEO98 patches.
+"""Build the pinned FEXCore for an arm64 host, with the NEO98 patches.
 
 FEXCore is the second x86 engine behind X86::Cpu. This script downloads the revisions pinned in
 fex/dependencies.json into build/fex-host/downloads, checks their sha256,
@@ -9,8 +9,11 @@ and builds only the FEXCore static libraries into build/fex-host/build.
 build/fex-host belongs to the worktree it lies in; it is never shared.
 
 The build is skipped while the stamp matches: same pins, same patches, same
-compatibility headers, same compiler and CMake arguments. Only the macOS host
-uses it.
+compatibility headers, same compiler and CMake arguments. The macOS host uses
+it, and so does VitruvianOS arm64 (tools/vos_app.py). On Linux, FEX's own
+system, the Darwin compatibility headers of fex/darwin-compat stay out and
+the build is tuned for no particular ARM64 processor; every patch is
+applied as on macOS (their Darwin parts are behind __APPLE__).
 
     build/analysis-venv/bin/python tools/build_fex_host.py [--force] [--jobs N]
 """
@@ -43,18 +46,28 @@ LIBRARIES = ['FEXCore/Source/libFEXCore.a', 'FEXCore/Source/libFEXCore_Base.a', 
 TARGETS = [path for path in LIBRARIES]
 
 
+DARWIN = sys.platform == 'darwin'
+
+
+def compat_flags():
+    """The Darwin compatibility headers: macOS only."""
+    return ['-idirafter', str(COMPAT), '-include', str(COMPAT / 'fex_darwin_prelude.h')] if DARWIN else []
+
+
 def cmake_arguments():
-    flags = f'-idirafter {COMPAT} -include {COMPAT / "fex_darwin_prelude.h"}'
+    flags = ' '.join(compat_flags())
     return ['-G', 'Ninja', '-DCMAKE_BUILD_TYPE=Release', '-DBUILD_TESTING=OFF', '-DBUILD_THUNKS=OFF',
             '-DBUILD_FEXCONFIG=OFF', '-DBUILD_FEX_LINUX_TESTS=OFF', '-DBUILD_STEAM_SUPPORT=OFF',
             '-DENABLE_FEX_ALLOCATOR=OFF', '-DENABLE_JEMALLOC_GLIBC_ALLOC=OFF', '-DENABLE_ASSERTIONS=OFF',
             '-DENABLE_VIXL_DISASSEMBLER=OFF', '-DENABLE_VIXL_SIMULATOR=OFF', '-DENABLE_CCACHE=OFF',
-            # Tuned for every Apple silicon Mac, not only the one that builds.
-            '-DTUNE_CPU=apple-m1',
+            # Tuned for every Apple silicon Mac, not only the one that builds;
+            # on Linux for any ARMv8 processor (armv8-a+crc), not the build
+            # machine's (FEX's default, native).
+            '-DTUNE_CPU=apple-m1' if DARWIN else '-DTUNE_CPU=none',
             # Plain objects, not LTO bitcode: every runner links FEXCore, and
             # bitcode ties the link to the exact LLVM that compiled it.
             '-DENABLE_LTO=OFF',
-            f'-DCMAKE_CXX_FLAGS={flags}']
+            *([f'-DCMAKE_CXX_FLAGS={flags}'] if flags else [])]
 
 
 def include_directories():
@@ -64,8 +77,8 @@ def include_directories():
 
 
 def compile_flags():
-    return ['-std=gnu++20', '-DARCHITECTURE_arm64=1', '-DFEX_DISABLE_TELEMETRY=1', '-idirafter', str(COMPAT),
-            '-include', str(COMPAT / 'fex_darwin_prelude.h'), *[f'-I{d}' for d in include_directories()]]
+    return ['-std=gnu++20', '-DARCHITECTURE_arm64=1', '-DFEX_DISABLE_TELEMETRY=1', *compat_flags(),
+            *[f'-I{d}' for d in include_directories()]]
 
 
 def compiler_version(env):
@@ -75,7 +88,7 @@ def compiler_version(env):
 def identity(env):
     digest = hashlib.sha256()
     digest.update(PINS.read_bytes())
-    for path in sorted(PATCHES.glob('*.patch')) + sorted(p for p in COMPAT.rglob('*') if p.is_file()):
+    for path in sorted(PATCHES.glob('*.patch')) + (sorted(p for p in COMPAT.rglob('*') if p.is_file()) if DARWIN else []):
         digest.update(str(path.relative_to(ROOT)).encode())
         digest.update(path.read_bytes())
     digest.update(json.dumps(cmake_arguments()).encode())
@@ -134,8 +147,11 @@ def prepare_source():
 
 def libraries(force=False, jobs=None):
     """The static libraries of the patched FEXCore, rebuilt when the stamp changes."""
-    import neo98
-    env = neo98.tool_environment()
+    if DARWIN:
+        import neo98
+        env = neo98.tool_environment()
+    else:
+        env = dict(os.environ)  # Debian's clang (FEX refuses GCC)
     env['CC'], env['CXX'] = 'clang', 'clang++'
     want = identity(env)
     stamp = OUT / 'stamp.json'

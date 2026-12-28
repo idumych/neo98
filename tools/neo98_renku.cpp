@@ -1318,6 +1318,11 @@ class Neo98App final : public BApplication
 #if defined(NEO98_NO_UNICORN)
         // The direct engine runs the guest's code on the processor itself.
         about->AddText("Neo98 is free software under the GNU General Public License, version 2 or later.");
+#elif defined(__aarch64__)
+        // V\OS arm64: FEXCore translates the guest's code, Unicorn runs its 16-bit parts.
+        about->AddText("Neo98 is free software under the GNU General Public License, version 2 or later. "
+                       "Its x86 translator, FEX, is under the MIT License, and Unicorn, which runs 16-bit code, "
+                       "under version 2 of the GPL only.");
 #else
         about->AddText("Neo98 is free software under the GNU General Public License, version 2 or later. "
                        "Its x86 engine, Unicorn, is under version 2 only.");

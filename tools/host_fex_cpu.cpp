@@ -1,12 +1,17 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// FEXCore behind X86::Cpu, the second x86 engine of the macOS host. Native
-// host code. The FEX patches it relies on are in fex/patches/.
+// FEXCore behind X86::Cpu, the second x86 engine of the macOS host and the
+// x86 engine of VitruvianOS arm64 (Linux; tools/vos_app.py). Native host
+// code. The FEX patches it relies on are in fex/patches/. What differs
+// between the two kernels is behind __APPLE__: the processor's features,
+// writable code (MAP_JIT on macOS, plain read-write-execute memory on Linux),
+// mapping memory twice (mach_vm_remap; mremap on Linux, which only does that
+// for shared memory) and the layout of the signal context.
 //
 // Every processor owns a context of FEXCore with one guest thread and a
 // reserved 4 GiB window of host address space; the patched FEX adds the window
 // base to every guest address (fex/patches/0002-neo98-guest.patch). Guest
 // rights are kept per 4 KiB page as Win98 knows them; the host protects 16 KiB
-// pages, so a host page carries the rights all of its four guest pages share
+// pages (Apple silicon; Linux usually 4 KiB), so a host page carries the rights all of its four guest pages share
 // and the signal handler carries out the accesses the guest page allows but
 // the host page refuses (see the memory section).
 #include "../src/x86_cpu.h"
@@ -29,13 +34,18 @@
 #include <unordered_map>
 #include <cstdio>
 #include <cstring>
+#ifdef __APPLE__
 #include <mach/mach.h>
 #include <mach/mach_vm.h>
+#include <sys/sysctl.h>
+#else
+#include <cerrno>
+#include <sys/auxv.h>
+#endif
 #include <vector>
 #include <pthread.h>
 #include <signal.h>
 #include <sys/mman.h>
-#include <sys/sysctl.h>
 #include <sys/ucontext.h>
 #include <unistd.h>
 
@@ -103,12 +113,74 @@ struct sigaction previous_segv, previous_bus;
 
 FEXCore::HostFeatures host_features;
 
+#ifdef __APPLE__
 bool Feature(const char *name)
 {
     int value = 0;
     size_t size = sizeof value;
     return sysctlbyname(name, &value, &size, nullptr, 0) == 0 && value;
 }
+// Writing code: MAP_JIT pages are writable or executable per thread.
+void JitWritable(bool on) { pthread_jit_write_protect_np(on ? 0 : 1); }
+#else
+// The same features from the kernel's hardware capabilities, as FEX's own
+// Linux frontend learns them (bit values of the kernel's asm/hwcap.h).
+bool Hwcap(unsigned long bit) { return getauxval(AT_HWCAP) & bit; }
+bool Hwcap2(unsigned long bit) { return getauxval(AT_HWCAP2) & bit; }
+// Linux maps FEXCore's code buffers read-write-execute: nothing to switch.
+void JitWritable(bool) {}
+#endif
+
+// The registers of an interrupted thread in a signal context.
+#ifdef __APPLE__
+uint64_t &ContextX(ucontext_t *uc, unsigned n)
+{
+    auto &ss = uc->uc_mcontext->__ss;
+    return n < 29 ? ss.__x[n] : n == 29 ? ss.__fp : ss.__lr;
+}
+uint64_t &ContextSp(ucontext_t *uc) { return uc->uc_mcontext->__ss.__sp; }
+uint64_t &ContextPc(ucontext_t *uc) { return uc->uc_mcontext->__ss.__pc; }
+uint64_t ContextEsr(ucontext_t *uc) { return uc->uc_mcontext->__es.__esr; }
+uint8_t *ContextV(ucontext_t *uc, unsigned n) { return reinterpret_cast<uint8_t *>(&uc->uc_mcontext->__ns.__v[n]); }
+#else
+uint64_t &ContextX(ucontext_t *uc, unsigned n) { return reinterpret_cast<uint64_t &>(uc->uc_mcontext.regs[n]); }
+uint64_t &ContextSp(ucontext_t *uc) { return reinterpret_cast<uint64_t &>(uc->uc_mcontext.sp); }
+uint64_t &ContextPc(ucontext_t *uc) { return reinterpret_cast<uint64_t &>(uc->uc_mcontext.pc); }
+// The other registers are records in __reserved, each with a magic number
+// and its size (the kernel's asm/sigcontext.h), ended by a zero record.
+uint8_t *ContextRecord(ucontext_t *uc, uint32_t magic)
+{
+    uint8_t *at = reinterpret_cast<uint8_t *>(uc->uc_mcontext.__reserved);
+    uint8_t *const end = at + sizeof uc->uc_mcontext.__reserved;
+    while (at + 8 <= end)
+    {
+        uint32_t head[2];
+        memcpy(head, at, sizeof head);
+        if (head[0] == magic)
+            return at;
+        if (!head[0] || head[1] < 8)
+            return nullptr;
+        at += head[1];
+    }
+    return nullptr;
+}
+uint64_t ContextEsr(ucontext_t *uc)
+{
+    // esr_context: the head, then the syndrome.
+    const uint8_t *record = ContextRecord(uc, 0x45535201);
+    uint64_t esr = 0;
+    if (record)
+        memcpy(&esr, record + 8, sizeof esr);
+    return esr;
+}
+uint8_t *ContextV(ucontext_t *uc, unsigned n)
+{
+    // fpsimd_context: the head, fpsr, fpcr, then the 32 vector registers.
+    static uint8_t none[16];
+    uint8_t *record = ContextRecord(uc, 0x46508001);
+    return record ? record + 16 + 16 * n : none;
+}
+#endif
 
 void LogMessage(LogMan::DebugLevels level, const char *message)
 {
@@ -171,6 +243,7 @@ void GlobalInit()
     Set(CONFIG_DISABLEL2CACHE, "0");
 
     auto &f = host_features;
+#ifdef __APPLE__
     f.DCacheLineLog2 = 6;
     f.SupportsCRC = Feature("hw.optional.armv8_crc32");
     f.SupportsAtomics = Feature("hw.optional.arm.FEAT_LSE");
@@ -188,9 +261,41 @@ void GlobalInit()
     f.SupportsRPRES = Feature("hw.optional.arm.FEAT_RPRES");
     f.SupportsAFP = Feature("hw.optional.arm.FEAT_AFP");
     f.SupportsI8MM = Feature("hw.optional.arm.FEAT_I8MM");
+    f.CPUMIDRs.push_back(0x610F0000);
+#else
+    // The smallest data cache line, in words, from CTR_EL0 (Linux lets
+    // programs read it).
+    uint64_t ctr = 0;
+    __asm__ volatile("mrs %0, ctr_el0" : "=r"(ctr));
+    f.DCacheLineLog2 = (ctr >> 16) & 0xf;
+    f.SupportsCRC = Hwcap(1ul << 7);            // HWCAP_CRC32
+    f.SupportsAtomics = Hwcap(1ul << 8);        // HWCAP_ATOMICS
+    f.SupportsRCPC = Hwcap(1ul << 15);          // HWCAP_LRCPC
+    f.SupportsTSOImm9 = Hwcap(1ul << 26);       // HWCAP_ILRCPC
+    f.SupportsAES = Hwcap(1ul << 3);            // HWCAP_AES
+    f.SupportsSHA = Hwcap(1ul << 6);            // HWCAP_SHA2
+    f.SupportsPMULL_128Bit = Hwcap(1ul << 4);   // HWCAP_PMULL
+    f.SupportsFlagM = Hwcap(1ul << 27);         // HWCAP_FLAGM
+    f.SupportsFlagM2 = Hwcap2(1ul << 7);        // HWCAP2_FLAGM2
+    f.SupportsFRINTTS = Hwcap2(1ul << 8);       // HWCAP2_FRINT
+    f.SupportsDotProd = Hwcap(1ul << 20);       // HWCAP_ASIMDDP
+    f.SupportsFCMA = Hwcap(1ul << 14);          // HWCAP_FCMA
+    f.SupportsCSSC = Hwcap2(1ul << 34);         // HWCAP2_CSSC
+    f.SupportsRPRES = Hwcap2(1ul << 21);        // HWCAP2_RPRES
+    f.SupportsAFP = Hwcap2(1ul << 20);          // HWCAP2_AFP
+    f.SupportsI8MM = Hwcap2(1ul << 13);         // HWCAP2_I8MM
+    // The processor's MIDR, for the model CPUID reports (sysfs; 0 if absent).
+    unsigned long long midr = 0;
+    if (FILE *file = fopen("/sys/devices/system/cpu/cpu0/regs/identification/midr_el1", "r"))
+    {
+        if (fscanf(file, "%llx", &midr) != 1)
+            midr = 0;
+        fclose(file);
+    }
+    f.CPUMIDRs.push_back((uint32_t)midr);
+#endif
     f.SupportsPreserveAllABI = 1;
     f.HostType = FEXCore::HostFeatures::HostTypeEnum::Wow64;
-    f.CPUMIDRs.push_back(0x610F0000);
 
     struct sigaction action = {};
     action.sa_sigaction = SignalHandler;
@@ -528,7 +633,7 @@ class FexCpu final : public Cpu
         if (pages == MAP_FAILED || host_backed == MAP_FAILED || checked == MAP_FAILED || drops == MAP_FAILED)
             return CpuError::NoMemory;
         syscalls.cpu = this;
-        pthread_jit_write_protect_np(0);
+        JitWritable(true);
         ctx = FEXCore::Context::Context::CreateNewContext(host_features);
         ctx->SetSignalDelegator(&signals);
         ctx->SetSyscallHandler(&syscalls);
@@ -536,7 +641,7 @@ class FexCpu final : public Cpu
         const bool initialized = ctx->InitCore();
         if (initialized)
             thread = ctx->CreateThread();
-        pthread_jit_write_protect_np(1);
+        JitWritable(false);
         if (!initialized || !thread)
             return CpuError::Resource;
         auto &state = State();
@@ -623,19 +728,50 @@ class FexCpu final : public Cpu
         }
         return direct + ((uint64_t)page << GuestPageBits);
     }
+    // The pages at source mapped a second time at target. source is one
+    // mapping: a run BackPrivate just made, or one host page (BackShared).
     bool Alias(uint8_t *target, uint8_t *source, uint64_t bytes)
     {
+#ifdef __APPLE__
         mach_vm_address_t address = reinterpret_cast<mach_vm_address_t>(target);
         vm_prot_t current = 0, maximum = 0;
         return mach_vm_remap(mach_task_self(), &address, bytes, 0, VM_FLAGS_FIXED | VM_FLAGS_OVERWRITE, mach_task_self(),
                              reinterpret_cast<mach_vm_address_t>(source), FALSE, &current, &maximum,
                              VM_INHERIT_NONE) == KERN_SUCCESS;
+#else
+        // mremap with an old size of 0 maps the same pages again, but only
+        // pages of shared memory; it refuses private ones with EINVAL.
+        if (mremap(source, 0, bytes, MREMAP_MAYMOVE | MREMAP_FIXED, target) != MAP_FAILED)
+            return true;
+        if (errno != EINVAL)
+            return false;
+        // Private host bytes (a buffer of the runtime's from malloc): they
+        // move into shared memory in place, same address and same bytes,
+        // and can then be mapped twice. Private pages have no other views
+        // that this could cut off.
+        // shortcut: a write by another thread between the copy and the move is lost; the guest's threads all run on this one.
+        void *copy = mmap(nullptr, bytes, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0);
+        if (copy == MAP_FAILED)
+            return false;
+        memcpy(copy, source, bytes);
+        if (mremap(copy, bytes, bytes, MREMAP_MAYMOVE | MREMAP_FIXED, source) == MAP_FAILED)
+        {
+            munmap(copy, bytes);
+            return false;
+        }
+        return mremap(source, 0, bytes, MREMAP_MAYMOVE | MREMAP_FIXED, target) != MAP_FAILED;
+#endif
     }
     // Fresh zero bytes for a run of host pages, in both views.
     bool BackPrivate(uint64_t first, uint64_t count)
     {
         const uint64_t bytes = count << host_page_bits;
-        if (mmap(WindowHost(first), bytes, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON | MAP_FIXED, -1, 0) == MAP_FAILED)
+#ifdef __APPLE__
+        const int kind = MAP_PRIVATE;
+#else
+        const int kind = MAP_SHARED; // so that Alias can map it a second time
+#endif
+        if (mmap(WindowHost(first), bytes, PROT_READ | PROT_WRITE, kind | MAP_ANON | MAP_FIXED, -1, 0) == MAP_FAILED)
             return false;
         if (!Alias(DirectHost(first), WindowHost(first), bytes))
             return false;
@@ -2256,21 +2392,15 @@ class FexCpu final : public Cpu
         ucontext_t *uc;
         uint64_t X(unsigned n, bool sp) const
         {
-            auto &ss = uc->uc_mcontext->__ss;
-            if (n < 29) return ss.__x[n];
-            if (n == 29) return ss.__fp;
-            if (n == 30) return ss.__lr;
-            return sp ? ss.__sp : 0;
+            if (n < 31) return ContextX(uc, n);
+            return sp ? ContextSp(uc) : 0;
         }
         void SetX(unsigned n, uint64_t value, bool sp)
         {
-            auto &ss = uc->uc_mcontext->__ss;
-            if (n < 29) ss.__x[n] = value;
-            else if (n == 29) ss.__fp = value;
-            else if (n == 30) ss.__lr = value;
-            else if (sp) ss.__sp = value;
+            if (n < 31) ContextX(uc, n) = value;
+            else if (sp) ContextSp(uc) = value;
         }
-        uint8_t *V(unsigned n) const { return reinterpret_cast<uint8_t *>(&uc->uc_mcontext->__ns.__v[n]); }
+        uint8_t *V(unsigned n) const { return ContextV(uc, n); }
     };
     enum class Emulated { Done, Refused, Unknown };
     static uint64_t SignExtend(uint64_t value, unsigned bits)
@@ -2345,7 +2475,7 @@ class FexCpu final : public Cpu
                         // PRFM: no access at all.
                         if (opc == 2)
                         {
-                            m.uc->uc_mcontext->__ss.__pc += 4;
+                            ContextPc(m.uc) += 4;
                             return Emulated::Done;
                         }
                         return Emulated::Unknown;
@@ -2422,7 +2552,7 @@ class FexCpu final : public Cpu
             }
             if (has_writeback)
                 m.SetX(rn, writeback, true);
-            m.uc->uc_mcontext->__ss.__pc += 4;
+            ContextPc(m.uc) += 4;
             return Emulated::Done;
         }
         // Load/store pair.
@@ -2502,7 +2632,7 @@ class FexCpu final : public Cpu
             }
             if (has_writeback)
                 m.SetX(rn, writeback, true);
-            m.uc->uc_mcontext->__ss.__pc += 4;
+            ContextPc(m.uc) += 4;
             return Emulated::Done;
         }
         // Exclusive and ordered loads and stores, compare and swap.
@@ -2535,7 +2665,7 @@ class FexCpu final : public Cpu
                 }
                 m.SetX(rs, old0, false);
                 m.SetX(rs + 1, old1, false);
-                m.uc->uc_mcontext->__ss.__pc += 4;
+                ContextPc(m.uc) += 4;
                 return Emulated::Done;
             }
             if (o1 && o2)
@@ -2557,7 +2687,7 @@ class FexCpu final : public Cpu
                         return Emulated::Refused;
                 }
                 m.SetX(rs, old, false);
-                m.uc->uc_mcontext->__ss.__pc += 4;
+                ContextPc(m.uc) += 4;
                 return Emulated::Done;
             }
             const bool pair = o1;
@@ -2588,7 +2718,7 @@ class FexCpu final : public Cpu
                 if (!o2)
                     m.SetX(rs, 0, false);
             }
-            m.uc->uc_mcontext->__ss.__pc += 4;
+            ContextPc(m.uc) += 4;
             return Emulated::Done;
         }
         // LD1/ST1 of one lane, and LD1R.
@@ -2654,7 +2784,7 @@ class FexCpu final : public Cpu
                 const unsigned rm = (in >> 16) & 31;
                 m.SetX(rn, address + (rm == 31 ? size : m.X(rm, false)), true);
             }
-            m.uc->uc_mcontext->__ss.__pc += 4;
+            ContextPc(m.uc) += 4;
             return Emulated::Done;
         }
         // LD1/ST1 of one to four whole registers.
@@ -2699,7 +2829,7 @@ class FexCpu final : public Cpu
                 const unsigned rm = (in >> 16) & 31;
                 m.SetX(rn, address + (rm == 31 ? total : m.X(rm, false)), true);
             }
-            m.uc->uc_mcontext->__ss.__pc += 4;
+            ContextPc(m.uc) += 4;
             return Emulated::Done;
         }
         return Emulated::Unknown;
@@ -2733,7 +2863,7 @@ class FexCpu final : public Cpu
                 // LDAPR: a load.
                 if (rt != 31)
                     m.SetX(rt, old, false);
-                m.uc->uc_mcontext->__ss.__pc += 4;
+                ContextPc(m.uc) += 4;
                 return Emulated::Done;
             }
             else
@@ -2761,7 +2891,7 @@ class FexCpu final : public Cpu
             return Emulated::Refused;
         if (rt != 31)
             m.SetX(rt, old, false);
-        m.uc->uc_mcontext->__ss.__pc += 4;
+        ContextPc(m.uc) += 4;
         return Emulated::Done;
     }
 
@@ -2769,8 +2899,8 @@ class FexCpu final : public Cpu
     // with it; the ucontext is changed where needed.
     bool OnFault(uint64_t host_address, ucontext_t *uc)
     {
-        const uint64_t pc = uc->uc_mcontext->__ss.__pc;
-        const uint64_t esr = uc->uc_mcontext->__es.__esr;
+        const uint64_t pc = ContextPc(uc);
+        const uint64_t esr = ContextEsr(uc);
         bool write = (esr >> 6) & 1;
         // Data fault status code 0x21: an unaligned access the instruction
         // does not allow (atomics, exclusives); the handler carries it out.
@@ -2827,7 +2957,7 @@ class FexCpu final : public Cpu
                                 (unsigned long long)frame->State.rip, (int)checked[written], (int)has_side[written],
                                 pages[guest >> GuestPageBits]);
                     ++smc_restarts;
-                    uc->uc_mcontext->__ss.__pc = frame->Pointers.GuestSignal_SIGSEGV;
+                    ContextPc(uc) = frame->Pointers.GuestSignal_SIGSEGV;
                     return true;
                 }
                 if (host_prot[guest >> host_page_bits] & PROT_WRITE)
@@ -2920,7 +3050,7 @@ class FexCpu final : public Cpu
         frame->State.rip = ctx->RestoreRIPFromHostPC(thread, pc);
         // The guard of the dispatcher spills the guest registers from where
         // they are and returns from ExecuteThread (EnableExitOnHLT).
-        uc->uc_mcontext->__ss.__pc = frame->Pointers.GuestSignal_SIGSEGV;
+        ContextPc(uc) = frame->Pointers.GuestSignal_SIGSEGV;
         return true;
     }
 };
@@ -2938,7 +3068,7 @@ void SignalHandler(int signal, siginfo_t *info, void *context)
         // switches stacks does all the time: start it over in the middle.
         if (cpu->callret && address - reinterpret_cast<uint64_t>(cpu->callret) < cpu->callret_bytes)
         {
-            uc->uc_mcontext->__ss.__x[25] = cpu->callret_default;
+            ContextX(uc, 25) = cpu->callret_default;
             return;
         }
         const uint64_t low = reinterpret_cast<uint64_t>(cpu->reservation);
@@ -2950,7 +3080,7 @@ void SignalHandler(int signal, siginfo_t *info, void *context)
     }
     if (Debug())
         fprintf(stderr, "FEXCPU unhandled signal %d address=%llx pc=%llx\n", signal, (unsigned long long)address,
-                (unsigned long long)uc->uc_mcontext->__ss.__pc);
+                (unsigned long long)ContextPc(uc));
     Chain(signal, info, context);
 }
 

@@ -1,10 +1,11 @@
 name: deb
 
-# The VitruvianOS .deb, amd64 only (Neo98's direct engine runs x86 code on an
-# x86-64 processor; docs/VOS.md), built in a Debian trixie container (VitruvianOS
+# The VitruvianOS .debs, amd64 (Neo98's direct engine runs x86 code on the
+# processor) and arm64 (FEXCore translates it, with Unicorn for 16-bit code;
+# docs/VOS.md), each built natively in a Debian trixie container (VitruvianOS
 # 0.7's userland, glibc 2.41) against the link-time SDK tools/vos-sdk/make-sdk.sh
-# unpacks from V\OS's own debs. From the beos-app-platforms template, with one job
-# and packaging/vos/build-deb.sh. Run it before a release and test that artifact;
+# unpacks from V\OS's own debs. From the beos-app-platforms template, with
+# packaging/vos/build-deb.sh. Run it before a release and test that artifact;
 # on a v* tag it attaches the .deb to the release only if none is attached yet.
 on:
   workflow_dispatch:
@@ -25,6 +26,8 @@ jobs:
         include:
           - arch: amd64
             runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
     runs-on: ${{ matrix.runner }}
     container: debian:trixie
     timeout-minutes: 90
@@ -44,12 +47,28 @@ jobs:
           . ./haiku-app.env
           echo "cmd=$APP_CMD" >> "$GITHUB_OUTPUT"
           if [ -n "$DEB_APT_EXTRA" ]; then DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends $DEB_APT_EXTRA; fi
+          # arm64: rc/xres/resattr from V\OS's source (make-sdk.sh: 0.7.0's arm64
+          # vos-buildtools holds x86-64 binaries), and FEXCore and Unicorn.
+          if [ "${{ matrix.arch }}" = arm64 ]; then
+            DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+              cmake ninja-build bison flex libfl-dev zlib1g-dev patch
+          fi
 
       - uses: actions/cache@v4
         with:
           # The pinned DOS core (tools/build_dosbox_pure.py) and the other sources it imports
           path: third_party
-          key: vos-trixie-deps-${{ hashFiles('sdk/dependencies.json', 'tools/build_dosbox_pure.py', 'tools/dosbox_pure_*.h') }}
+          key: vos-trixie-deps-${{ matrix.arch }}-${{ hashFiles('sdk/dependencies.json', 'unicorn/dependencies.json', 'tools/build_dosbox_pure.py', 'tools/dosbox_pure_*.h') }}
+
+      - uses: actions/cache@v4
+        if: matrix.arch == 'arm64'
+        with:
+          # The patched FEXCore (tools/build_fex_host.py keeps it while its
+          # stamp matches) and Unicorn (tools/build_unicorn_host.py, the same)
+          path: |
+            build/fex-host
+            build/unicorn-host
+          key: vos-trixie-fex-unicorn-arm64-${{ hashFiles('fex/**', 'tools/build_fex_host.py', 'unicorn/dependencies.json', 'tools/build_unicorn_host.py') }}
 
       - name: V\OS SDK
         run: sh tools/vos-sdk/make-sdk.sh /opt/vos-sdk
@@ -60,8 +79,8 @@ jobs:
           sh packaging/vos/build-deb.sh
           ls -l ${{ steps.app.outputs.cmd }}_*_${{ matrix.arch }}.deb
           dpkg-deb -I ${{ steps.app.outputs.cmd }}_*_${{ matrix.arch }}.deb
-          file build/vos/deb/*/system/apps/*
-          echo "glibc needed: $(objdump -T build/vos/deb/*/system/apps/* build/vos/deb/*/usr/lib/neo98/*.so | grep -oE 'GLIBC_[0-9.]+' | sort -Vu | tail -1)"
+          file build/vos/deb/*/system/apps/* build/vos/deb/*/usr/lib/neo98/*
+          echo "glibc needed: $(objdump -T build/vos/deb/*/system/apps/* build/vos/deb/*/usr/lib/neo98/*.so* | grep -oE 'GLIBC_[0-9.]+' | sort -Vu | tail -1)"
 
       - uses: actions/upload-artifact@v4
         with:
@@ -76,6 +95,7 @@ jobs:
           path: |
             build/vos/neo98-host
             build/vos/libdosbox-pure.so
+            build/vos/libunicorn.so.2
           retention-days: 14
 
       - name: Attach to release

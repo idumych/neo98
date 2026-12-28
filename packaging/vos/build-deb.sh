@@ -1,7 +1,7 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-2.0-or-later
-# build-deb.sh — neo98_<version>-<revision>_amd64.deb for VitruvianOS (V\OS), a
-# BeOS-like OS based on Linux.
+# build-deb.sh — neo98_<version>-<revision>_<amd64|arm64>.deb for VitruvianOS
+# (V\OS), a BeOS-like OS based on Linux.
 #
 #   . .vos-sdk/sdk/env.sh             # tools/vos-sdk/make-sdk.sh: V\OS's headers, libraries, rc/xres/resattr
 #   sh packaging/vos/build-deb.sh     # builds build/vos/neo98-host, then packages it
@@ -13,19 +13,22 @@
 #   /system/apps/Neo98                      neo98-host, with its resources
 #   /usr/lib/neo98/libdosbox-pure.so        the DOS machine (found as ../lib/neo98 from
 #                                           /system/apps, /system/lib being /lib)
+#   /usr/lib/neo98/libunicorn.so.2          arm64 only: Unicorn, for 16-bit code (the
+#                                           host's run path is /usr/lib/neo98)
 #   /system/data/neo98/setup/tools          the setup scripts, as in the Linux package
 #   /system/data/deskbar/menu/Applications/Neo98, /usr/bin/neo98   links to the app
 #   /usr/share/neo98/apps_attrs.tar         its BeOS attributes, which dpkg drops:
 #                                           postinst puts them on the app
 #   /usr/share/doc/neo98                    copyright (COPYING), THIRD_PARTY.md, LICENSES
-# amd64 only: the direct engine runs the programs' x86 code on an x86-64 processor.
+# On amd64 the direct engine runs the programs' x86 code on the processor; on arm64
+# FEXCore translates it (tools/vos_app.py).
 set -eu
 cd "$(dirname "$0")/../.."
 ROOT=$(pwd)
 . ./haiku-app.env
 
 ARCH=$(dpkg --print-architecture 2>/dev/null || echo amd64)
-[ "$ARCH" = amd64 ] || { echo "build-deb: Neo98's direct engine needs amd64, not $ARCH" >&2; exit 1; }
+case "$ARCH" in amd64|arm64) ;; *) echo "build-deb: no Neo98 engine for $ARCH" >&2; exit 1 ;; esac
 # Any V\OS 0.7 build: the release's own version, never the nightly the SDK took.
 VOS_DEPENDS="vos (>= 0.7.0), vos (<< 0.8~)"
 export SOURCE_DATE_EPOCH="${SOURCE_DATE_EPOCH:-$(git log -1 --format=%ct 2>/dev/null || date +%s)}"
@@ -37,9 +40,13 @@ for tool in rc xres resattr dpkg-deb tar python3 strip; do
 		echo "build-deb: '$tool' not found in PATH (source the SDK's env.sh?)" >&2; exit 1; }
 done
 
-# 1. The host and its DOS core, with the direct engine
+# 1. The host and its DOS core, with the direct engine (amd64) or FEXCore (arm64)
 [ "${NO_BUILD:-}" = 1 ] || NEO98_VERSION="$VERSION" python3 tools/vos_app.py
-if grep -q uc_open "$B/neo98-host"; then echo "build-deb: neo98-host links Unicorn" >&2; exit 1; fi
+if [ "$ARCH" = amd64 ]; then
+	if grep -q uc_open "$B/neo98-host"; then echo "build-deb: neo98-host links Unicorn" >&2; exit 1; fi
+else
+	grep -q FEXCore "$B/neo98-host" || { echo "build-deb: neo98-host has no FEXCore" >&2; exit 1; }
+fi
 
 # 2. Package tree. Stripped before xres, which appends the resources after the ELF data.
 rm -rf "$B/deb"
@@ -50,6 +57,10 @@ mkdir -p "$PKG/DEBIAN" "$PKG/system/apps" "$PKG/system/data/deskbar/menu/Applica
 strip --strip-unneeded -o "$APP" "$B/neo98-host"
 strip --strip-unneeded -o "$PKG/usr/lib/neo98/libdosbox-pure.so" "$B/libdosbox-pure.so"
 chmod 0755 "$APP"; chmod 0644 "$PKG/usr/lib/neo98/libdosbox-pure.so"
+if [ "$ARCH" = arm64 ]; then
+	strip --strip-unneeded -o "$PKG/usr/lib/neo98/libunicorn.so.2" "$B/libunicorn.so.2"
+	chmod 0644 "$PKG/usr/lib/neo98/libunicorn.so.2"
+fi
 
 # Resources: signature, flags, file types, version and the icon of tools/renku_icon.py.
 # rc appends .rsrc to a name without it (vitruvianos.md); xres and resattr want absolute paths.
