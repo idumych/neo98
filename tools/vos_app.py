@@ -100,7 +100,9 @@ def fex_objects():
                                             [*FLAGS, *build_fex_host.compile_flags()])
     finally:
         os.environ['CXX'] = compiler
-    return [*objects, *libraries]
+    # GNU ld reads archives in order, and FEXCore's refer to one another
+    # (cephes to SoftFloat); macOS's linker doesn't care.
+    return [*objects, '-Wl,--start-group', *libraries, '-Wl,--end-group']
 
 
 def unicorn_library():

@@ -1,0 +1,14 @@
+--- a/FEXCore/Source/Interface/Core/Interpreter/Fallbacks/F80Fallbacks.h
++++ b/FEXCore/Source/Interface/Core/Interpreter/Fallbacks/F80Fallbacks.h
+@@ -373,8 +373,10 @@
+ #ifdef _WIN32
+     sin = ::sin(src);
+     cos = ::cos(src);
+-#else
++#elif defined(__APPLE__)
+     __sincos(src, &sin, &cos); // NEO98 spike: Darwin spells glibc sincos as __sincos
++#else
++    sincos(src, &sin, &cos); // NEO98: glibc's own name (Linux arm64 hosts)
+ #endif
+     return VectorScalarF64Pair {sin, cos};
+   }
