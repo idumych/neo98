@@ -122,6 +122,7 @@ bool Feature(const char *name)
 }
 // Writing code: MAP_JIT pages are writable or executable per thread.
 void JitWritable(bool on) { pthread_jit_write_protect_np(on ? 0 : 1); }
+using JitWriteScope = FEXCore::Allocator::NEO98JitWriteScope;
 #else
 // The same features from the kernel's hardware capabilities, as FEX's own
 // Linux frontend learns them (bit values of the kernel's asm/hwcap.h).
@@ -129,6 +130,7 @@ bool Hwcap(unsigned long bit) { return getauxval(AT_HWCAP) & bit; }
 bool Hwcap2(unsigned long bit) { return getauxval(AT_HWCAP2) & bit; }
 // Linux maps FEXCore's code buffers read-write-execute: nothing to switch.
 void JitWritable(bool) {}
+struct JitWriteScope {};
 #endif
 
 // The registers of an interrupted thread in a signal context.
@@ -1224,7 +1226,7 @@ class FexCpu final : public Cpu
         stat_invalidated += length;
         // Unlinking blocks rewrites translated code, which needs the JIT
         // pages writable for this thread.
-        FEXCore::Allocator::NEO98JitWriteScope writable;
+        JitWriteScope writable;
         std::unique_lock lock(ctx->GetCodeInvalidationMutex());
         ctx->InvalidateCodeBuffersCodeRange(start, length);
         ctx->InvalidateThreadCachedCodeRange(thread, start, length);
@@ -1249,7 +1251,7 @@ class FexCpu final : public Cpu
     // blocks on the stack keep their code buffer (HandleSyscall).
     void ClearCode()
     {
-        FEXCore::Allocator::NEO98JitWriteScope writable;
+        JitWriteScope writable;
         std::unique_lock lock(ctx->GetCodeInvalidationMutex());
         ctx->ClearCodeCache(thread);
     }
