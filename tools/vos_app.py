@@ -50,8 +50,10 @@ os.environ.setdefault('CXX', 'g++')
 os.environ['HAIKU_CROSS_CFLAGS'] = '-pipe'  # renku_app.toolchain wants it set
 os.environ['HAIKU_CROSS_LDFLAGS'] = os.environ.get('LDFLAGS') or '-pipe'
 ARM64 = platform.machine() in ('aarch64', 'arm64')
-DIRECT = [] if ARM64 else ['-DNEO98_NO_UNICORN']
-FLAGS = [*renku_app.FLAGS, *DIRECT, *shlex.split(os.environ.get('CXXFLAGS', ''))]  # a packager's flags last
+# arm64: Linux makes plain char unsigned there, while x86-64 and Apple's
+# arm64, where Neo98 grew up, make it signed; the runtime assumes signed.
+ENGINE = ['-fsigned-char'] if ARM64 else ['-DNEO98_NO_UNICORN']
+FLAGS = [*renku_app.FLAGS, *ENGINE, *shlex.split(os.environ.get('CXXFLAGS', ''))]  # a packager's flags last
 
 
 def vos_flags():
