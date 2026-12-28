@@ -68,8 +68,10 @@ def cmake_arguments():
             # bitcode ties the link to the exact LLVM that compiled it.
             '-DENABLE_LTO=OFF',
             # Linux: FEXCore without FEX's own frontends (Source/), whose
-            # submodules the pins leave out (patch 0019; macOS skips them too).
-            *([] if DARWIN else ['-DNEO98_FEXCORE_ONLY=ON']),
+            # submodules the pins leave out (patch 0019; macOS skips them too),
+            # and without C++20 module scanning, which wants clang-scan-deps
+            # (FEX has no modules).
+            *([] if DARWIN else ['-DNEO98_FEXCORE_ONLY=ON', '-DCMAKE_CXX_SCAN_FOR_MODULES=OFF']),
             *([f'-DCMAKE_CXX_FLAGS={flags}'] if flags else [])]
 
 
