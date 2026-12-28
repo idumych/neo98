@@ -1,3 +1,11 @@
+neo98 (0.2.37.2-1) unstable; urgency=medium
+
+  * VitruvianOS arm64: a package for ARM64 computers, on which FEX
+    translates the programs' x86 code (with Unicorn for 16-bit code), as
+    in Neo98 for the Mac.
+
+ -- Ian Dumych <idumych@gmail.com>  Sun, 27 Dec 2026 18:30:00 -0800
+
 neo98 (0.2.37.1-2) unstable; urgency=medium
 
   * Sound: Windows sounds played as noise on VitruvianOS, whose media

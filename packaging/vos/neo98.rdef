@@ -18,7 +18,7 @@ resource file_types message {
 };
 resource app_version {
 	major = 0, middle = 2, minor = 37,
-	variety = B_APPV_FINAL, internal = 1,
-	short_info = "Neo98 0.2.37.1",
-	long_info = "Neo98 0.2.37.1: Windows 98 programs and games on a BeOS-style desktop"
+	variety = B_APPV_FINAL, internal = 2,
+	short_info = "Neo98 0.2.37.2",
+	long_info = "Neo98 0.2.37.2: Windows 98 programs and games on a BeOS-style desktop"
 };

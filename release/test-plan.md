@@ -19,7 +19,9 @@ launch; the setup assistant must appear.
 
 Start Neo98 from a Terminal on the V\OS desktop, or over SSH with the
 session's environment, with `NEO98_TRACE_CPU=1` and its output in
-`/tmp/neo98.log` (`dist/V/evidence/vos-app.log`).
+`/tmp/neo98.log` (`dist/V/evidence/vos-app.log`, `vos-arm64-app.log`).
+The arm64 .deb runs in an emulated arm64 VM (QEMU TCG): allow minutes per step,
+and note the timings.
 
 ### setup
 Steps: first launch with no settings. The window "Set up Neo98" appears. Type
@@ -34,8 +36,12 @@ PASS when: OCR of the window shows the Windows taskbar's "Start" button
 (`vos-screen.txt`), and the menu bar's File, Edit, Machine, View, Drives,
 Network, Window, Help.
 
-### direct-cpu
-PASS when: the app log has `CPU engine=native` and no `unicorn` engine line.
+### cpu-engine
+PASS when, amd64: the app log has `CPU engine=native` (the direct engine) and no
+`engine=unicorn` line. arm64: the app log has `CPU engine=fex purpose=win32-process`
+(FEXCore) and no `engine=unicorn purpose=win32-process` line; Unicorn may appear
+only for 16-bit code (`purpose=16-bit-code-in-win32-process`, `win16-process`,
+the DOS window's `dos-ui`).
 
 ### dos-prompt
 Steps: Start ▸ Programs ▸ MS-DOS Prompt; type `ver` and Enter.
