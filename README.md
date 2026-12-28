@@ -9,7 +9,7 @@
 ![Paint, Explorer, Notepad and the Windows 98 taskbar on a Mac desktop in seamless mode](docs/images/seamless.png)
 
 > **This fork adds VitruvianOS.** Neo98 is the work of Andreas Horvath ([horvath456/neo98](https://github.com/horvath456/neo98)); this fork ([idumych/neo98](https://github.com/idumych/neo98)) ports it to [VitruvianOS](https://v-os.dev) (V\OS), a BeOS-like OS based on Linux, with a native window, menus and Deskbar entry.
-> **Download for VitruvianOS:** `neo98_0.2.37.1-1_amd64.deb` from [this fork's releases](https://github.com/idumych/neo98/releases/latest) (x86_64 only). Mac and Linux downloads stay with [the original project](https://github.com/horvath456/neo98/releases/latest). See [On VitruvianOS](#on-vitruvianos).
+> **Download for VitruvianOS:** `neo98_0.2.37.1-2_amd64.deb` from [this fork's releases](https://github.com/idumych/neo98/releases/latest) (x86_64 only). Mac and Linux downloads stay with [the original project](https://github.com/horvath456/neo98/releases/latest). See [On VitruvianOS](#on-vitruvianos).
 
 Neo98 brings the software of the late 90s back to your computer. You install your old Windows 98 CD once. After that, Explorer, Paint and the games you played back then start with a double-click, right next to your other apps.
 
@@ -84,10 +84,10 @@ Setup works the same way as on the Mac: choose your CD image, type in your produ
 
 ### On VitruvianOS
 
-Neo98 runs on VitruvianOS 0.7 on a 64-bit x86 PC, in a native V\OS window with its own menu bar, in seamless mode beside your other apps, and from Deskbar's Applications menu. Download `neo98_0.2.37.1-1_amd64.deb` from [this fork's releases](https://github.com/idumych/neo98/releases/latest) and install it in Terminal:
+Neo98 runs on VitruvianOS 0.7 on a 64-bit x86 PC, in a native V\OS window with its own menu bar, in seamless mode beside your other apps, and from Deskbar's Applications menu. Download `neo98_0.2.37.1-2_amd64.deb` from [this fork's releases](https://github.com/idumych/neo98/releases/latest) and install it in Terminal:
 
 ```sh
-sudo apt install ./neo98_0.2.37.1-1_amd64.deb
+sudo apt install ./neo98_0.2.37.1-2_amd64.deb
 ```
 
 Start Neo98 from Deskbar. The setup assistant asks for a folder that holds a copied drive C: of Windows 98 (the quickest way), or for a CD image and your product key. Installing from a CD image also needs `sudo apt install python3 qemu-system-x86 mtools cabextract tesseract-ocr`.

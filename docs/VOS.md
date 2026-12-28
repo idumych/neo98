@@ -11,7 +11,7 @@ needs no kernel changes.
 ## Installing
 
 ```sh
-sudo apt install ./neo98_0.2.37.1-1_amd64.deb
+sudo apt install ./neo98_0.2.37.1-2_amd64.deb
 ```
 
 Neo98 then appears in Deskbar's Applications menu. The first start shows the setup assistant.
@@ -41,17 +41,15 @@ the .deb installs with apt, Neo98 is in Deskbar's Applications menu, the setup a
 copied Windows 98 SE drive C: and starts it, Windows runs on the direct engine (the log says
 `CPU engine=native`), the MS-DOS Prompt, the menus, the clipboard both ways, seamless mode
 (started in it, switched off, and quitting by itself when the last Windows window closes),
+sound (the Welcome music and a chime, captured from the VM's sound card),
 settings that outlive a restart, opening an `.exe` from Tracker, About, and Quit. A CD image install was checked only up to the
 assistant's first step (it runs the setup script, which checks the image).
 
 ## Known issues
 
-- **Sound is noise.** Every Windows sound comes out as loud noise on V\OS, although the Media
-  Kit player reports 16-bit stereo at 44.1 kHz and plays a test tone cleanly. Turn the volume
-  down until this is fixed.
-- **Switching seamless mode on while Windows runs** (View > Seamless): for up to a minute,
-  until Windows takes the new screen size, clicks land in the wrong place, so menus and dialogs
-  seem not to open. Once, Neo98 crashed as a dialog opened in that state. Starting in seamless
+- **Switching seamless mode on while Windows runs** (View > Seamless): clicks on the windows
+  that were open can land in the wrong place, so menus and dialogs seem not to open; in the last
+  test they still did more than a minute later. The keyboard works. Once, Neo98 crashed as a dialog opened in that state. Starting in seamless
   mode (Neo98 remembers it) and switching it off work.
 - V\OS identifies a file by its contents before its extension: `.exe` files get Neo98's type
   through a rule for their `MZ` header, but `.bat` and `.cue` files stay plain text, and `.com`

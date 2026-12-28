@@ -9,6 +9,11 @@
 // shortcut: no microphone yet (Sound::Input stays unset; Windows sees none).
 #pragma once
 #include "../src/sound.h"
+// ByteOrder.h before SoundPlayer.h: VitruvianOS's media2/MediaDefs.h picks
+// B_MEDIA_HOST_ENDIAN with #if B_HOST_IS_LENDIAN but doesn't include the
+// header that defines it, so without it the samples were sent as big-endian
+// and V\OS byte-swapped every one into full-scale noise.
+#include <ByteOrder.h>
 #include <Locker.h>
 #include <SoundPlayer.h>
 #include <cstdio>
@@ -65,8 +70,9 @@ class Device
             if (!device.told)
             {
                 device.told = true;
-                fprintf(stderr, "Neo98: sound output %.0f Hz, %u channels, format 0x%x\n", given.frame_rate,
-                        unsigned(given.channel_count), unsigned(given.format));
+                fprintf(stderr, "Neo98: sound output %.0f Hz, %u channels, format 0x%x, byte order %u\n",
+                        given.frame_rate, unsigned(given.channel_count), unsigned(given.format),
+                        unsigned(given.byte_order));
             }
             Sound::Shared().Render((short *)buffer, unsigned(bytes / (2 * Sound::OutputChannels)));
             device.lock.Unlock();
